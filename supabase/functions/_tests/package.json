@@ -1,0 +1,12 @@
+{
+  "name": "chipin-function-tests",
+  "private": true,
+  "description": "Runs the Stripe edge-function handlers against stubs, without Deno or Stripe keys.",
+  "scripts": {
+    "test": "node run.js",
+    "postinstall": "echo 'run: npm test'"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

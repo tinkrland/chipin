@@ -1,0 +1,161 @@
+// ============================================================================
+// Harness for the Stripe edge functions.
+// ----------------------------------------------------------------------------
+// The functions are Deno modules with `npm:` specifiers and Deno globals, so
+// they cannot be imported directly by Node. This transpiles each file with
+// TypeScript's parser, swaps the two `npm:` imports for stubs, injects a
+// minimal `Deno` global, and captures the handler passed to `Deno.serve`.
+//
+// What this buys us: the real handler code runs, so the event routing, the
+// argument mapping and the status codes are all exercised. What it does not do:
+// verify the Stripe SDK's own behaviour or the signature cryptography. Those
+// are Stripe's to test; `stripe listen` covers them locally.
+// ============================================================================
+
+const ts = require('typescript');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const rpcCalls = [];
+const stripeCalls = [];
+let captured = null;
+
+const stripeStub = {
+  createFetchHttpClient: () => ({}),
+  createSubtleCryptoProvider: () => ({}),
+  webhooks: {
+    constructEventAsync: async (_raw, sig) => {
+      if (sig === 'bad') {
+        throw new Error('No signatures found matching the expected signature for payload');
+      }
+      return globalThis.__nextEvent;
+    },
+  },
+  checkout: {
+    sessions: {
+      create: async (payload, opts) => {
+        stripeCalls.push({ kind: 'create', payload, opts });
+        if (globalThis.__createThrows) throw new Error('stripe down');
+        return globalThis.__nextSession;
+      },
+      retrieve: async (id) => {
+        stripeCalls.push({ kind: 'retrieve', id });
+        return globalThis.__existingSession;
+      },
+    },
+  },
+};
+
+// `new Stripe(...)` must work, so this is a constructor that returns the stub.
+function StripeCtor() {
+  return stripeStub;
+}
+StripeCtor.createFetchHttpClient = stripeStub.createFetchHttpClient;
+StripeCtor.createSubtleCryptoProvider = stripeStub.createSubtleCryptoProvider;
+
+function makeClient() {
+  return {
+    from(table) {
+      const chain = {
+        select() {
+          return chain;
+        },
+        eq() {
+          return chain;
+        },
+        maybeSingle: async () => ({ data: (globalThis.__db || {})[table] ?? null, error: null }),
+      };
+      return chain;
+    },
+    async rpc(name, args) {
+      rpcCalls.push({ name, args });
+      if (globalThis.__rpcError) return { data: null, error: { message: globalThis.__rpcError } };
+      const canned = (globalThis.__rpcResults || {})[name];
+      return {
+        data: canned === undefined ? [{ applied: true, id: 'x', status: 'paid' }] : canned,
+        error: null,
+      };
+    },
+  };
+}
+
+globalThis.__stripe = StripeCtor;
+globalThis.__supabase = { createClient: makeClient };
+globalThis.Deno = {
+  env: { get: (k) => (globalThis.__env || {})[k] },
+  serve: (fn) => {
+    captured = fn;
+  },
+};
+
+const TMP = path.join(os.tmpdir(), 'chipin-fn-loaded.js');
+
+/** Transpile a function file, load it, and return the Deno.serve handler. */
+function load(file) {
+  let src = fs.readFileSync(file, 'utf8');
+  src = src.replace(/import\s+Stripe\s+from\s+'npm:stripe@17';/, 'const Stripe = globalThis.__stripe;');
+  src = src.replace(
+    /import\s+\{\s*createClient\s*\}\s+from\s+'npm:@supabase\/supabase-js@2';/,
+    'const { createClient } = globalThis.__supabase;',
+  );
+
+  const out = ts.transpileModule(src, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  fs.writeFileSync(TMP, out);
+  delete require.cache[TMP];
+  require(TMP);
+  return captured;
+}
+
+let pass = 0;
+let fail = 0;
+
+function check(name, cond, extra) {
+  if (cond) {
+    pass += 1;
+    console.log(`  ok   ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  FAIL ${name}${extra !== undefined ? ' -> ' + JSON.stringify(extra) : ''}`);
+  }
+}
+
+const BASE_ENV = {
+  STRIPE_SECRET_KEY: 'sk_test_x',
+  STRIPE_WEBHOOK_SECRET: 'whsec_x',
+  SUPABASE_URL: 'https://x.supabase.co',
+  SUPABASE_SERVICE_ROLE_KEY: 'service',
+  CHIPIN_SITE_URL: 'https://chipin.build',
+};
+
+function reset() {
+  rpcCalls.length = 0;
+  stripeCalls.length = 0;
+  globalThis.__env = { ...BASE_ENV };
+  globalThis.__db = {};
+  globalThis.__rpcResults = {};
+  globalThis.__rpcError = null;
+  globalThis.__createThrows = false;
+  globalThis.__nextEvent = null;
+  globalThis.__nextSession = null;
+  globalThis.__existingSession = null;
+}
+
+/** A JWT-shaped bearer token. The gateway verifies the signature, not us. */
+function jwt(sub) {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `Bearer ${b64({ alg: 'HS256' })}.${b64({ sub })}.sig`;
+}
+
+module.exports = {
+  load,
+  check,
+  reset,
+  jwt,
+  rpcCalls,
+  stripeCalls,
+  summary: () => ({ pass, fail }),
+};

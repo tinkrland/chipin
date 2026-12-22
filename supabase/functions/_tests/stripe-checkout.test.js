@@ -1,0 +1,125 @@
+// ============================================================================
+// stripe-checkout: validation, idempotent reuse, and the session payload
+// ============================================================================
+
+const path = require('path');
+const H = require('./harness');
+const FN = path.resolve(__dirname, '..', 'stripe-checkout', 'index.ts');
+const handler = H.load(FN);
+
+const post = (body, headers = {}) => handler(new Request('https://x/checkout', {
+  method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+}));
+
+const CID = '11111111-2222-3333-4444-555555555555';
+const future = (min) => new Date(Date.now() + min * 60000).toISOString();
+
+function seed(over = {}) {
+  globalThis.__db = {
+    contributions: {
+      id: CID, status: 'pending', amount_minor: 1000, currency: 'USD', qty_scaled: 2500,
+      quote_expires_at: future(30), provider_session_id: null, contributor_id: null,
+      project_id: 'p-1', item_id: 'i-1', ...over,
+    },
+    resource_items: { title: 'H100 training hours', unit_label: 'GPU hour', unit_scale: 1000, project_id: 'p-1' },
+    projects: { title: 'Weekend GPU run' },
+  };
+  globalThis.__nextSession = { id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1', status: 'open' };
+}
+
+async function run() {
+  console.log('stripe-checkout');
+
+  H.reset(); seed();
+  let r = await post({ contribution_id: 'nope' });
+  H.check('rejects a malformed id', r.status === 400, r.status);
+
+  H.reset(); globalThis.__db = { contributions: null };
+  r = await post({ contribution_id: CID });
+  H.check('unknown contribution is 404', r.status === 404, r.status);
+
+  H.reset(); seed({ contributor_id: 'u-1' });
+  r = await post({ contribution_id: CID }, { authorization: H.jwt('u-2') });
+  H.check('a stranger cannot pay for a signed-in backer\'s contribution', r.status === 403, r.status);
+  H.check('and no session is created', H.stripeCalls.length === 0);
+
+  H.reset(); seed({ contributor_id: 'u-1' });
+  r = await post({ contribution_id: CID }, { authorization: H.jwt('u-1') });
+  H.check('the owner of the contribution can pay', r.status === 200, r.status);
+
+  H.reset(); seed({ status: 'paid' });
+  r = await post({ contribution_id: CID });
+  H.check('an already-paid contribution is refused', r.status === 409, r.status);
+
+  // existing open session is reused, never duplicated
+  H.reset(); seed({ provider_session_id: 'cs_old' });
+  globalThis.__existingSession = { id: 'cs_old', status: 'open', url: 'https://checkout.stripe.com/c/pay/cs_old' };
+  r = await post({ contribution_id: CID });
+  let body = await r.json();
+  H.check('an open session is reused', body.reused === true, body);
+  H.check('and no second session is created', !H.stripeCalls.some((c) => c.kind === 'create'), H.stripeCalls);
+
+  H.reset(); seed({ provider_session_id: 'cs_old' });
+  globalThis.__existingSession = { id: 'cs_old', status: 'expired', url: null };
+  r = await post({ contribution_id: CID });
+  H.check('a dead session is reported, not recreated', r.status === 409, r.status);
+
+  H.reset(); seed({ quote_expires_at: future(-1) });
+  r = await post({ contribution_id: CID });
+  body = await r.json();
+  H.check('an expired quote cannot be paid', r.status === 409 && body.error === 'quote_expired', body);
+
+  // happy path
+  H.reset(); seed();
+  r = await post({ contribution_id: CID });
+  body = await r.json();
+  H.check('returns a checkout url', r.status === 200 && body.url === globalThis.__nextSession.url, body);
+  const create = H.stripeCalls.find((c) => c.kind === 'create');
+  H.check('creates exactly one session', H.stripeCalls.filter((c) => c.kind === 'create').length === 1);
+  H.check('charges the contribution amount, not a client value', create?.payload.line_items[0].price_data.unit_amount === 1000);
+  H.check('lowercases the currency for stripe', create?.payload.line_items[0].price_data.currency === 'usd');
+  H.check('is a payment, not a subscription', create?.payload.mode === 'payment');
+  H.check('carries the contribution id in metadata', create?.payload.metadata.contribution_id === CID);
+  H.check('carries it onto the payment intent for refunds', create?.payload.payment_intent_data.metadata.contribution_id === CID);
+  H.check('uses a per-contribution idempotency key', create?.opts.idempotencyKey === `chipin-session-${CID}`, create?.opts);
+  H.check('formats 2500 milli-units as 2.5', /2\.5 GPU hour/.test(create?.payload.line_items[0].price_data.product_data.description), create?.payload.line_items[0].price_data.product_data);
+  H.check('attaches the session in the database',
+    H.rpcCalls[0]?.name === 'attach_provider_session' && H.rpcCalls[0].args.p_session_id === 'cs_test_1', H.rpcCalls);
+
+  // stripe's 30-minute floor must not be violated
+  H.reset(); seed({ quote_expires_at: future(5) });
+  r = await post({ contribution_id: CID });
+  const c2 = H.stripeCalls.find((c) => c.kind === 'create');
+  const nowSec = Math.floor(Date.now() / 1000);
+  H.check('clamps expires_at above stripe\'s 30 minute floor',
+    c2?.payload.expires_at >= nowSec + 30 * 60, c2?.payload.expires_at - nowSec);
+  H.check('and below the 24 hour ceiling', c2?.payload.expires_at <= nowSec + 24 * 60 * 60);
+
+  // redirect allowlisting
+  H.reset(); seed();
+  r = await post({ contribution_id: CID, success_url: 'https://evil.example/steal' });
+  const c3 = H.stripeCalls.find((c) => c.kind === 'create');
+  H.check('refuses an off-site success_url', c3?.payload.success_url.startsWith('https://chipin.build'), c3?.payload.success_url);
+  H.check('keeps the session id template', c3?.payload.success_url.includes('{CHECKOUT_SESSION_ID}'));
+
+  H.reset(); seed();
+  r = await post({ contribution_id: CID, success_url: 'https://chipin.build/thanks' });
+  const c4 = H.stripeCalls.find((c) => c.kind === 'create');
+  H.check('allows a same-origin success_url', c4?.payload.success_url === 'https://chipin.build/thanks', c4?.payload.success_url);
+
+  // failure and config paths
+  H.reset(); seed(); globalThis.__createThrows = true;
+  r = await post({ contribution_id: CID });
+  H.check('a stripe outage is a 502', r.status === 502, r.status);
+
+  H.reset(); seed(); globalThis.__env = {};
+  r = await post({ contribution_id: CID });
+  H.check('missing secrets fail loudly', r.status === 500, r.status);
+
+  H.reset(); seed();
+  r = await handler(new Request('https://x/checkout', { method: 'OPTIONS' }));
+  H.check('answers CORS preflight', r.status === 200, r.status);
+
+}
+
+module.exports = { run };

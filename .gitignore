@@ -11,3 +11,6 @@ supabase/.temp/
 
 # os
 .DS_Store
+
+# node
+node_modules/

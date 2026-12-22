@@ -69,6 +69,12 @@ supabase/
     20261222100500_chipin_views.sql        derived progress + reconciliation views
     20261222100600_chipin_rls.sql          RLS policies and the privilege surface
     20261222100700_chipin_seed_presets.sql 22 starter provider presets
+    20261222110000_chipin_stripe.sql       checkout session + payment lookup plumbing
+  functions/
+    stripe-checkout/index.ts               contribution -> Stripe Checkout Session
+    stripe-webhook/index.ts                verified Stripe events -> one database call
+    .env.example
+    _tests/                                runs the handlers against stubs, no Deno needed
   tests/
     000_auth_stub.sql                      local-only stub for auth.uid()/auth.role()
     100_fixtures.sql
@@ -76,6 +82,7 @@ supabase/
     300_funding_flow.sql                   quote, capture, replay, mismatch, expiry, guests
     400_ledger.sql                         balance, refunds, append-only, frozen terms
     500_rls.sql                            what anon / stranger / owner can actually do
+    600_stripe.sql                         attach, lookup, expire, live-checkout expiry rule
     run.sh
 ```
 
@@ -116,6 +123,9 @@ announced exactly once, and a failed email can be retried without touching money
 | `record_payment_failure(provider, event_id, contribution_id, code, payload)` | service role | Declined capture |
 | `refund_contribution(contribution_id, reason)` | service role | Reverses the ledger, reopens the item |
 | `claim_expired_quotes(limit)` | service role | Cron housekeeping, `SKIP LOCKED` |
+| `attach_provider_session(contribution_id, provider, session_id)` | service role | Binds a Checkout Session to a contribution, once |
+| `lookup_contribution(provider, session_id, payment_ref)` | service role | Finds a contribution from whatever id Stripe is holding |
+| `expire_contribution(provider, event_id, contribution_id, reason)` | service role | A lapsed checkout, distinct from a failure |
 
 Example: two backers cover two of six GPU hours.
 
@@ -170,6 +180,18 @@ as the `postgres` user (peer auth). Current state:
 The RLS suite deliberately provokes permission errors to prove they happen; the
 runner hides their stderr unless a suite fails.
 
+The edge functions have their own suite. It needs no Deno, no Stripe keys and no
+network: it transpiles the handlers, stubs `npm:stripe` and `supabase-js`, and
+runs the real code paths.
+
+```bash
+cd supabase/functions/_tests && npm install && npm test
+```
+
+```
+57 passed, 0 failed
+```
+
 ### What the tests actually pin down
 
 - `$4.00/h × 6h = 2400`, `× 0.5h = 200`, `× 0.333h = 133`, `$25 × 3 months = 7500`.
@@ -191,6 +213,109 @@ runner hides their stderr unless a suite fails.
   cannot call `refund_contribution` or `apply_payment_event`, and cannot see
   draft projects or draft items. A stranger cannot edit your project. An owner
   can see their own draft and guest contributions on their own project.
+- A Checkout Session binds to exactly one contribution, is set once, and cannot
+  be replaced. One session id cannot serve two rows.
+- A contribution with a live checkout is never auto-expired, so money can never
+  arrive for a row the cron already closed.
+- Unattached quotes still expire on schedule.
+
+And the two Stripe handlers are exercised directly against stubs (57 assertions):
+a paid session credits the exact captured amount; an unpaid session waits for
+async settlement; a declined intent is recorded with its decline code; a full
+refund reverses the contribution but a partial one does not; a replayed refund
+is a no-op; unknown events are acknowledged; a database refusal returns 500 so
+Stripe retries; checkout refuses a stranger's contribution, reuses an open
+session instead of creating a second charge, clamps `expires_at` above Stripe's
+30 minute floor, and refuses an off-site `success_url`.
+
+---
+
+## Stripe
+
+Checkout Sessions, not Payment Intents directly. Stripe hosts the card form, the
+3DS challenge, the wallet buttons and the local payment methods, which means no
+card data touches chipin and no PCI scope beyond SAQ-A. A unit of GPU time is a
+one-off line item, so a session is the right primitive.
+
+```
+browser                     database                        stripe
+  │  start_contribution()  ──▶  pending row, price computed
+  │  ◀── contribution id ──
+  │
+  │  POST stripe-checkout  ──▶  reads the row, creates a Session
+  │  ◀── checkout url ──────     attaches provider_session_id
+  │
+  │  ── pays on Stripe ──────────────────────────────────────▶
+  │                                    webhook: session.completed
+  │                            apply_payment_event() ◀────────┘
+  │                            paid + ledger + progress
+```
+
+The two functions are thin on purpose. `stripe-checkout` decides nothing about
+price: the amount comes out of the contribution row, which
+`start_contribution()` produced. `stripe-webhook` verifies the signature and
+calls exactly one database function. Every invariant that matters lives in
+Postgres, so a bug in either function cannot double-credit, partially credit or
+silently overfund.
+
+### Events handled
+
+| Stripe event | What happens |
+|---|---|
+| `checkout.session.completed` (paid) | `apply_payment_event` credits the exact `amount_total` |
+| `checkout.session.completed` (unpaid) | Ignored; waits for settlement |
+| `checkout.session.async_payment_succeeded` | Same credit path, for delayed methods |
+| `checkout.session.expired` | `expire_contribution`, distinct from a failure |
+| `payment_intent.payment_failed` | `record_payment_failure` with the decline code |
+| `charge.refunded` (full) | `lookup_contribution` then `refund_contribution` |
+| `charge.refunded` (partial) | Ignored; a partial refund is a reconciliation case |
+| anything else | Acknowledged with 200 so Stripe stops retrying |
+
+Replays are safe at three levels: `(provider, provider_event_id)` is unique in
+the database, the contribution status machine makes `paid` terminal, and the
+ledger refuses a second transaction of the same kind for the same contribution.
+A webhook delivered five times credits once.
+
+### One rule worth calling out
+
+A contribution with a live Checkout Session is **not** auto-expired by
+`claim_expired_quotes()`. Stripe owns the expiry of its own session, and the
+session outlives the 30 minute quote because Stripe refuses an `expires_at`
+under 30 minutes. Without this rule, cron could close a row between a backer
+entering their card and the payment landing, and chipin would take money and
+refuse to credit it.
+
+### Deploying
+
+```bash
+supabase secrets set --env-file supabase/functions/.env.example
+supabase functions deploy stripe-checkout
+supabase functions deploy stripe-webhook --no-verify-jwt
+```
+
+`--no-verify-jwt` is not optional. Stripe cannot present a Supabase JWT; the
+signature is the authentication. If you keep a `supabase/config.toml`, put the
+same thing in it so nobody forgets:
+
+```toml
+[functions.stripe-webhook]
+verify_jwt = false
+```
+
+Then point a Stripe webhook endpoint at
+`https://<project-ref>.supabase.co/functions/v1/stripe-webhook` and subscribe to
+the events above.
+
+### Local development
+
+```bash
+stripe listen --forward-to localhost:54321/functions/v1/stripe-webhook
+supabase functions serve --env-file supabase/functions/.env
+```
+
+`stripe listen` prints a `whsec_...` for `STRIPE_WEBHOOK_SECRET`. Use
+`4242 4242 4242 4242` to pay, then `stripe trigger checkout.session.completed`
+for the unhappy paths.
 
 ---
 
@@ -232,20 +357,20 @@ before launch.
 
 ## Not built (on purpose)
 
-This is the deterministic backend only. The next pieces, roughly in order:
+Money in, end to end, is now real. What is still missing, roughly in order:
 
-1. **The webhook handler.** A Supabase Edge Function that verifies the payment
-   provider's signature and calls `apply_payment_event`. All the hard parts
-   (idempotency, amount matching, state transitions) are already enforced in the
-   database, so the function is thin.
-2. **Checkout session creation.** `start_contribution` → provider checkout →
-   store `provider_ref`.
-3. **Outbox worker.** Drain `chipin.domain_events` into email/Discord/analytics.
-4. **Payouts.** `project:<id>:available` is the balance to pay out against.
-   Stripe Connect or similar; the ledger already has the account for it.
-5. **Fees.** `platform:fees` and the `fee` transaction kind are reserved and
+1. **Rate limiting** on quoting, contribution creation and the checkout
+   function (per IP and per identity), plus a captcha on the guest path. This is
+   the biggest gap: `stripe-checkout` is reachable with the anon key, which is
+   fine for abuse purposes but not for a launch.
+2. **Outbox worker.** Drain `chipin.domain_events` into email/Discord/analytics.
+   Nothing consumes it yet, so notifications are silent.
+3. **Payouts.** `project:<id>:available` is the balance to pay out against.
+   Stripe Connect; the ledger already has the account for it.
+4. **Fees.** `platform:fees` and the `fee` transaction kind are reserved and
    unused. Turning fees on is a ledger split, not a schema change.
-6. **Rate limiting** on quoting and contribution creation (per IP and per
-   identity), plus a captcha on the guest path.
-7. **Realtime** progress via Supabase Realtime on `v_item_progress`.
-8. **Frontend.** None of this assumes one.
+5. **Refund initiation from the app.** Refunds currently only flow Stripe →
+   chipin. The reverse needs an admin call to the Stripe API plus
+   `refund_contribution`, and a policy for who can do it.
+6. **Realtime** progress via Supabase Realtime on `v_item_progress`.
+7. **Frontend.** None of this assumes one.
