@@ -86,6 +86,10 @@ supabase/
     run.sh
 ```
 
+There is also [`docs/spec-review.md`](../docs/spec-review.md): a review of an
+external build spec, what it gets right, what it would break, and the order I
+would build the remaining pieces in.
+
 ### Data model
 
 ```
