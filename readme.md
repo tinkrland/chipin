@@ -13,3 +13,7 @@ other platforms make you pick between vague monthly subscriptions, tip jars wher
 ## every chip-in moves the build
 
 the whole point is turning boring project overhead into something people can actually follow and be part of. once a resource fills up and you run the job or pay the invoice, you share a quick update or proof of what it helped you ship. no giant fundraising theater, just a clean page where your community sees what's needed, chips in a little piece, and watches the project move forward.
+
+## the backend
+
+postgres + supabase. the schema, the integer money math, the ledger and the test suite live in [`supabase/`](supabase/README.md).
