@@ -66,6 +66,51 @@ function jwtSubject(req: Request): string | null {
   }
 }
 
+/**
+ * The backer pays for the units, plus the fee cover if they opted in. The cover
+ * gets its own line so the receipt shows exactly what was covered, instead of
+ * quietly inflating the price of a GPU hour.
+ */
+function buildLineItems(
+  contribution: { amount_minor: number; fee_cover_minor: number; currency: string },
+  itemTitle: string,
+  projectTitle: string | null,
+  quantity: string,
+): Stripe.Checkout.SessionCreateParams.LineItem[] {
+  const currency = contribution.currency.toLowerCase();
+  const lines: Stripe.Checkout.SessionCreateParams.LineItem[] = [
+    {
+      quantity: 1,
+      price_data: {
+        currency,
+        unit_amount: contribution.amount_minor,
+        product_data: {
+          name: itemTitle,
+          description: projectTitle
+            ? `${quantity} of ${itemTitle} for ${projectTitle}`
+            : `${quantity} of ${itemTitle}`,
+        },
+      },
+    },
+  ];
+
+  if (contribution.fee_cover_minor > 0) {
+    lines.push({
+      quantity: 1,
+      price_data: {
+        currency,
+        unit_amount: contribution.fee_cover_minor,
+        product_data: {
+          name: 'Payment processing',
+          description: 'Covered by you so the project receives the full amount',
+        },
+      },
+    });
+  }
+
+  return lines;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
@@ -99,8 +144,9 @@ Deno.serve(async (req: Request) => {
   const { data: contribution, error: cErr } = await supabase
     .from('contributions')
     .select(
-      'id, status, amount_minor, currency, qty_scaled, quote_expires_at, ' +
-      'provider_session_id, contributor_id, project_id, item_id',
+      'id, status, amount_minor, fee_cover_minor, total_charge_minor, currency, ' +
+      'qty_scaled, quote_expires_at, provider_session_id, contributor_id, ' +
+      'project_id, item_id',
     )
     .eq('id', contributionId)
     .maybeSingle();
@@ -122,6 +168,13 @@ Deno.serve(async (req: Request) => {
 
   if (contribution.status !== 'pending') {
     return json({ error: 'contribution_not_payable', status: contribution.status }, 409);
+  }
+
+  // total_charge_minor is a generated column, so this cannot disagree unless
+  // the row was tampered with outside the RPCs. Refuse rather than guess.
+  if (contribution.amount_minor + contribution.fee_cover_minor !== contribution.total_charge_minor) {
+    console.error('contribution total is inconsistent', contribution.id);
+    return json({ error: 'contribution_inconsistent' }, 500);
   }
 
   // ------------------------------------------------- idempotent reuse path --
@@ -172,6 +225,8 @@ Deno.serve(async (req: Request) => {
     project_id: contribution.project_id,
     item_id: contribution.item_id,
     qty_scaled: String(contribution.qty_scaled),
+    fee_cover_minor: String(contribution.fee_cover_minor),
+    total_charge_minor: String(contribution.total_charge_minor),
   };
 
   // Stripe requires expires_at between 30 minutes and 24 hours from now. The
@@ -199,21 +254,7 @@ Deno.serve(async (req: Request) => {
       {
         mode: 'payment',
         client_reference_id: contribution.id,
-        line_items: [
-          {
-            quantity: 1,
-            price_data: {
-              currency: contribution.currency.toLowerCase(),
-              unit_amount: contribution.amount_minor,
-              product_data: {
-                name: item.title,
-                description: project?.title
-                  ? `${quantity} of ${item.title} for ${project.title}`
-                  : `${quantity} of ${item.title}`,
-              },
-            },
-          },
-        ],
+        line_items: buildLineItems(contribution, item.title, project?.title ?? null, quantity),
         metadata,
         // Carried onto the PaymentIntent so a later refund can be traced back.
         payment_intent_data: { metadata },
@@ -245,6 +286,8 @@ Deno.serve(async (req: Request) => {
     url: session.url,
     session_id: session.id,
     amount_minor: contribution.amount_minor,
+    fee_cover_minor: contribution.fee_cover_minor,
+    total_charge_minor: contribution.total_charge_minor,
     currency: contribution.currency,
     quantity,
     expires_at: expiresAt,

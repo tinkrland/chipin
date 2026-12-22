@@ -17,7 +17,8 @@ const future = (min) => new Date(Date.now() + min * 60000).toISOString();
 function seed(over = {}) {
   globalThis.__db = {
     contributions: {
-      id: CID, status: 'pending', amount_minor: 1000, currency: 'USD', qty_scaled: 2500,
+      id: CID, status: 'pending', amount_minor: 1000, fee_cover_minor: 0,
+      total_charge_minor: 1000, currency: 'USD', qty_scaled: 2500,
       quote_expires_at: future(30), provider_session_id: null, contributor_id: null,
       project_id: 'p-1', item_id: 'i-1', ...over,
     },
@@ -77,6 +78,7 @@ async function run() {
   const create = H.stripeCalls.find((c) => c.kind === 'create');
   H.check('creates exactly one session', H.stripeCalls.filter((c) => c.kind === 'create').length === 1);
   H.check('charges the contribution amount, not a client value', create?.payload.line_items[0].price_data.unit_amount === 1000);
+  H.check('one line item when there is no fee cover', create?.payload.line_items.length === 1);
   H.check('lowercases the currency for stripe', create?.payload.line_items[0].price_data.currency === 'usd');
   H.check('is a payment, not a subscription', create?.payload.mode === 'payment');
   H.check('carries the contribution id in metadata', create?.payload.metadata.contribution_id === CID);
@@ -106,6 +108,26 @@ async function run() {
   r = await post({ contribution_id: CID, success_url: 'https://chipin.build/thanks' });
   const c4 = H.stripeCalls.find((c) => c.kind === 'create');
   H.check('allows a same-origin success_url', c4?.payload.success_url === 'https://chipin.build/thanks', c4?.payload.success_url);
+
+  // the fee cover is charged, and shown as its own line
+  H.reset(); seed({ amount_minor: 400, fee_cover_minor: 43, total_charge_minor: 443 });
+  r = await post({ contribution_id: CID });
+  const cov = H.stripeCalls.find((c) => c.kind === 'create');
+  const lines = cov?.payload.line_items ?? [];
+  H.check('a covered contribution is two line items', lines.length === 2, lines.length);
+  H.check('the units line stays at the funded value', lines[0]?.price_data.unit_amount === 400, lines[0]);
+  H.check('the cover gets its own line', lines[1]?.price_data.unit_amount === 43, lines[1]);
+  H.check('the lines sum to the stored total',
+    lines.reduce((n, l) => n + l.price_data.unit_amount, 0) === 443);
+  H.check('and the cover is labelled', /processing/i.test(lines[1]?.price_data.product_data.name ?? ''));
+  H.check('the total is in metadata', cov?.payload.metadata.total_charge_minor === '443');
+
+  // a row whose parts disagree with its generated total is refused, not guessed at
+  H.reset(); seed({ amount_minor: 400, fee_cover_minor: 43, total_charge_minor: 999 });
+  r = await post({ contribution_id: CID });
+  body = await r.json();
+  H.check('an inconsistent total is refused', r.status === 500 && body.error === 'contribution_inconsistent', body);
+  H.check('and no session is created', !H.stripeCalls.some((c) => c.kind === 'create'));
 
   // failure and config paths
   H.reset(); seed(); globalThis.__createThrows = true;

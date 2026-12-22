@@ -70,6 +70,7 @@ supabase/
     20261222100600_chipin_rls.sql          RLS policies and the privilege surface
     20261222100700_chipin_seed_presets.sql 22 starter provider presets
     20261222110000_chipin_stripe.sql       checkout session + payment lookup plumbing
+    20261222120000_chipin_fees_and_capacity.sql  settings, fee cover, reservations
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -83,6 +84,7 @@ supabase/
     400_ledger.sql                         balance, refunds, append-only, frozen terms
     500_rls.sql                            what anon / stranger / owner can actually do
     600_stripe.sql                         attach, lookup, expire, live-checkout expiry rule
+    700_fees_capacity.sql                  gross-up, floor boundaries, reservations
     run.sh
 ```
 
@@ -120,8 +122,9 @@ announced exactly once, and a failed email can be retried without touching money
 |---|---|---|
 | `quote_contribution(item_id, qty_scaled)` | anon, auth | Quantity → exact price |
 | `quote_contribution_for_amount(item_id, amount_minor)` | anon, auth | Price → quantity, floored, clamped to remaining |
-| `start_contribution(item_id, qty, key, msg, anon, email)` | anon, auth | Creates the pending row. Price computed here, never supplied |
+| `start_contribution(item_id, qty, key, msg, anon, email, cover_fees)` | anon, auth | Creates the pending row. Price computed here, never supplied. Enforces the floor and reserves the units |
 | `item_progress(item_id)` | anon, auth | Detail-page progress; owners can read their drafts |
+| `checkout_terms()` | anon, auth | Minimum contribution and fee-cover parameters, so the UI can warn early |
 | `create_profile(handle, display_name)` | auth | First-run profile |
 | `apply_payment_event(provider, event_id, contribution_id, ref, amount, payload)` | service role | The only path from money to progress |
 | `record_payment_failure(provider, event_id, contribution_id, code, payload)` | service role | Declined capture |
@@ -152,6 +155,96 @@ select item_id, qty_funded_scaled, qty_target_scaled, progress_bp, amount_funded
 
 `progress_bp` is basis points, capped at 10000, truncated rather than rounded,
 so 100% means actually full.
+
+---
+
+## Capacity and the fee floor
+
+Two rules that are cheap in the schema and expensive to retrofit.
+
+### A pending contribution is a reservation
+
+`start_contribution` locks the item row, then computes:
+
+```
+available = target - funded - reserved
+```
+
+where `reserved` is the sum of pending contributions that could still be paid: a
+live checkout, or an unexpired quote. Two backers quoting the last two units at
+the same moment serialize on that lock, and the second one sees zero.
+
+This is why there is no capacity check at capture time. A capture only moves a
+row from `pending` to `paid`, which leaves `funded + reserved` unchanged, so the
+invariant held at quote time still holds when the money lands. Checking again at
+capture would be checking a number that cannot have moved.
+
+The bar and the shelf are different numbers, and `v_item_progress` exposes both:
+
+| column | means |
+|---|---|
+| `qty_remaining_scaled` | target minus funded. What the progress bar shows |
+| `qty_reserved_scaled` | held by checkouts in flight |
+| `qty_available_scaled` | what a new backer can actually take |
+
+If the invariant is ever bypassed, by a manual insert or by switching
+`allow_overflow` off after the fact, `chipin.v_overfunded_items` returns the
+offending rows. It should always be empty, and it is a signal rather than a
+repair: nothing here gets silently corrected.
+
+### The floor protects the net, not the gross
+
+A $1 chip-in loses 32.9% to 2.9% + 30¢. That is a product decision rather than a
+bug, so it is one row in `chipin.settings`:
+
+| amount | processing | effective |
+|---|---|---|
+| $1.00 | 32.9¢ | 32.9% |
+| $2.00 | 35.8¢ | 17.9% |
+| $4.00 | 41.6¢ | 10.4% |
+| $24.00 | 99.6¢ | 4.15% |
+
+The default floor is 200 minor units ($2.00), which still allows half an hour of
+a $4.00 GPU. Lower it to 100 in one `update` if $1 chip-ins matter more than
+margin.
+
+`start_contribution` refuses a quote below the floor, and it checks
+`amount_minor` (what the project receives) rather than the total charged, so a
+fee cover cannot be used to sneak a sub-minimum contribution through.
+
+Known simplification: the floor is stored in minor units, so it assumes one
+currency in practice. Real multi-currency support means one settings row per
+currency, which changes this table and none of its callers.
+
+### Fee cover
+
+Opt-in per contribution, through `p_cover_fees`. The platform grosses up so the
+project still receives the full unit value:
+
+```
+gross = ceil((net + fixed) * 10000 / (10000 - bps))
+```
+
+`amount_minor` keeps meaning exactly what it always meant: the value credited to
+the item. The cover is a separate column, and `total_charge_minor` is
+**generated** from the two, so it cannot disagree with its parts. That generated
+column is what Stripe charges, and the cover appears as its own line item on the
+receipt so a backer can see what they covered.
+
+The ledger splits three ways on capture and reverses symmetrically on refund:
+
+| leg | capture | refund |
+|---|---|---|
+| `platform:clearing` | debit total | credit total |
+| `project:<id>:available` | credit net | debit net |
+| `platform:fees` | credit cover | debit cover |
+
+`platform:fees` was reserved and unused before this. It now holds whatever
+backers chose to cover, which gives chipin's processing cost a home in the books
+instead of quietly reducing what a project received.
+
+`public.checkout_terms()` exposes the floor and the fee parameters to the client,
+so a Chip In button can warn before someone hits the floor.
 
 ---
 
@@ -222,15 +315,27 @@ cd supabase/functions/_tests && npm install && npm test
 - A contribution with a live checkout is never auto-expired, so money can never
   arrive for a row the cron already closed.
 - Unattached quotes still expire on schedule.
+- A pending contribution holds its units. Two quotes cannot both take the last
+  two, and an abandoned quote frees them the moment its window closes rather
+  than when cron next runs.
+- The floor rejects 198 cents and accepts exactly 200, and a fee cover cannot
+  smuggle a sub-minimum contribution past it.
+- Gross-up is exact: `$10.00` nets at least `$10.00` after 2.9% + 30¢, and
+  rounding always favours the platform, never the backer.
+- A covered capture posts three balanced legs, credits the project only the net,
+  and a refund gives the cover back so `platform:fees` returns to zero.
+- `v_overfunded_items` is empty.
 
-And the two Stripe handlers are exercised directly against stubs (57 assertions):
+And the two Stripe handlers are exercised directly against stubs (66 assertions):
 a paid session credits the exact captured amount; an unpaid session waits for
 async settlement; a declined intent is recorded with its decline code; a full
 refund reverses the contribution but a partial one does not; a replayed refund
 is a no-op; unknown events are acknowledged; a database refusal returns 500 so
 Stripe retries; checkout refuses a stranger's contribution, reuses an open
 session instead of creating a second charge, clamps `expires_at` above Stripe's
-30 minute floor, and refuses an off-site `success_url`.
+30 minute floor, and refuses an off-site `success_url`. A covered contribution
+becomes two line items that sum to the stored total, and a row whose parts
+disagree with its generated total is refused rather than guessed at.
 
 ---
 

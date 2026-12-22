@@ -94,9 +94,11 @@ two concurrent quotes can both pass and both pay, and `apply_payment_event` does
 not re-check capacity.
 
 Neither design prevents the last two units being sold twice; both detect it late.
-The honest fix is a capacity check at capture that refuses with a distinct code
-and routes to refund, or reserving units at quote time and expiring the
-reservation. Worth doing before launch, and it is a change inside one function.
+The honest fix is reserving units at quote time and releasing them on expiry,
+failure or capture. That is what `0010` now does: a pending contribution *is*
+the reservation, so `funded + reserved <= target` holds before any money moves
+and capture cannot change the sum. Refusing at capture would be refusing after
+the card was charged, which needs a refund to undo.
 
 ---
 
@@ -127,10 +129,17 @@ reservation. Worth doing before launch, and it is a change inside one function.
 
 ## 5. What I would build next, in order
 
-1. **Minimum checkout floor and fee cover**, enforced in `start_contribution`,
-   with a `cover_fees` flag on the contribution and the fee split written to the
-   ledger. Small, and it protects the core loop.
-2. **Capacity at capture**, per section 3. Small, and it closes a real hole.
+1. ~~**Minimum checkout floor and fee cover**~~ **Done.** Migration `0010`.
+   Floor and fee parameters live in `chipin.settings`, `start_contribution`
+   takes `p_cover_fees`, `total_charge_minor` is a generated column, and the
+   capture posts three balanced legs with the cover landing in `platform:fees`.
+   The floor is checked against the net, so a cover cannot be used to dodge it.
+2. ~~**Capacity at capture**~~ **Done, but not at capture.** Reserving at quote
+   time is the smaller and stronger fix: a pending contribution holds its units,
+   so `funded + reserved <= target` is maintained before money moves, and a
+   capture only moves a row between those two buckets. Capture needs no capacity
+   check because it cannot change the sum. See section 3 for why checking at
+   capture, as this spec proposed, is checking too late.
 3. **Connect Express onboarding** on the profile: `stripe_connect_id`,
    `charges_enabled`, `payouts_enabled`, plus the `account.updated` webhook.
 4. **Payouts as ledger transfers**, batched per builder, with `transfer_group`
