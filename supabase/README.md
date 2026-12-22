@@ -71,6 +71,7 @@ supabase/
     20261222100700_chipin_seed_presets.sql 22 starter provider presets
     20261222110000_chipin_stripe.sql       checkout session + payment lookup plumbing
     20261222120000_chipin_fees_and_capacity.sql  settings, fee cover, reservations
+    20261222130000_chipin_abuse_limits.sql settings, rate-limit counters
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -85,6 +86,7 @@ supabase/
     500_rls.sql                            what anon / stranger / owner can actually do
     600_stripe.sql                         attach, lookup, expire, live-checkout expiry rule
     700_fees_capacity.sql                  gross-up, floor boundaries, reservations
+    800_abuse_limits.sql                   counters, open-quote cap, hourly cap, pruning
     run.sh
 ```
 
@@ -130,6 +132,7 @@ announced exactly once, and a failed email can be retried without touching money
 | `record_payment_failure(provider, event_id, contribution_id, code, payload)` | service role | Declined capture |
 | `refund_contribution(contribution_id, reason)` | service role | Reverses the ledger, reopens the item |
 | `claim_expired_quotes(limit)` | service role | Cron housekeeping, `SKIP LOCKED` |
+| `prune_rate_limits(keep)` | service role | Cron housekeeping for the abuse counters |
 | `attach_provider_session(contribution_id, provider, session_id)` | service role | Binds a Checkout Session to a contribution, once |
 | `lookup_contribution(provider, session_id, payment_ref)` | service role | Finds a contribution from whatever id Stripe is holding |
 | `expire_contribution(provider, event_id, contribution_id, reason)` | service role | A lapsed checkout, distinct from a failure |
@@ -191,6 +194,44 @@ If the invariant is ever bypassed, by a manual insert or by switching
 `allow_overflow` off after the fact, `chipin.v_overfunded_items` returns the
 offending rows. It should always be empty, and it is a signal rather than a
 repair: nothing here gets silently corrected.
+
+### Quoting is not free
+
+Reservations are only safe if quoting costs something. Since a pending
+contribution holds its units, an unauthenticated caller could quote every
+remaining unit on an item and never pay, freezing it for as long as the checkout
+lives. Two limits sit in `start_contribution`, both configurable in
+`chipin.settings`:
+
+| limit | default | what it stops |
+|---|---|---|
+| `max_open_quotes_per_item` | 2 | one identity stacking holds on an item |
+| `max_quotes_per_hour` | 60 | hammering the quote path |
+
+They run last, after every other validation, so an attempt is only charged
+against the allowance once it was otherwise valid. The idempotency lookup runs
+before them, so a backer who refreshes the page is never locked out of their own
+quote by a retry.
+
+The counter is one row per (scope, action, fixed window) with a conditional
+upsert, so it is race-free without a scan: two concurrent callers at the limit
+cannot both succeed, because the second one's `WHERE` clause is re-evaluated
+against the row the first one just committed. A fixed window rather than a
+sliding one is a deliberate trade. A caller can burst across a boundary, which
+at 60 per hour is not worth the extra machinery.
+
+**What this does not fix, and what does.** One attacker with one identity and
+one live checkout can still hold an item until Stripe expires the session, up to
+24 hours. Per-identity limits cannot see that, and capping how much a single
+backer may hold would break the product, because covering the whole tab is a
+feature rather than an attack. The real fix is for cron to *expire the Stripe
+session* when the quote window lapses, so the row releases capacity the way an
+abandoned quote already does. That needs the outbox worker, which is why it is
+next.
+
+Guest scopes are emails, so a guest can rotate them. Identity limits are
+advisory for guests; per-IP limits belong at the edge, where the IP is actually
+visible.
 
 ### The floor protects the net, not the gross
 
@@ -325,6 +366,15 @@ cd supabase/functions/_tests && npm install && npm test
 - A covered capture posts three balanced legs, credits the project only the net,
   and a refund gives the cover back so `platform:fees` returns to zero.
 - `v_overfunded_items` is empty.
+- The rate counter allows exactly its limit, denies the next call, and a denied
+  call does not extend the allowance. Scopes and actions do not share buckets.
+- A third open quote on one item is refused, a different backer is unaffected,
+  and abandoning a checkout frees the slot.
+- The hourly cap holds, and replaying a successful idempotency key returns the
+  original row without consuming allowance.
+- A rejected attempt leaves no contribution row and reserves nothing.
+- Rate-limit pruning needs the service role and refuses a keep window under an
+  hour.
 
 And the two Stripe handlers are exercised directly against stubs (66 assertions):
 a paid session credits the exact captured amount; an unpaid session waits for
@@ -468,16 +518,18 @@ before launch.
 
 Money in, end to end, is now real. What is still missing, roughly in order:
 
-1. **Rate limiting** on quoting, contribution creation and the checkout
-   function (per IP and per identity), plus a captcha on the guest path. This is
-   the biggest gap: `stripe-checkout` is reachable with the anon key, which is
-   fine for abuse purposes but not for a launch.
+1. **Per-IP rate limiting and a captcha** on the guest path. Per-identity limits
+   are in the database now (`0011`), but the database cannot see an IP, so this
+   half has to live in `stripe-checkout`. It is still the biggest launch gap.
 2. **Outbox worker.** Drain `chipin.domain_events` into email/Discord/analytics.
-   Nothing consumes it yet, so notifications are silent.
+   Nothing consumes it yet, so notifications are silent. It also owns the one
+   real fix for reservation griefing: expiring a live checkout session when its
+   quote window lapses, so the hold is released early.
 3. **Payouts.** `project:<id>:available` is the balance to pay out against.
    Stripe Connect; the ledger already has the account for it.
-4. **Fees.** `platform:fees` and the `fee` transaction kind are reserved and
-   unused. Turning fees on is a ledger split, not a schema change.
+4. **A platform fee on top.** `platform:fees` is live now, holding whatever
+   backers choose to cover. A chipin margin on top of that is a second split on
+   the same transaction, not a schema change.
 5. **Refund initiation from the app.** Refunds currently only flow Stripe →
    chipin. The reverse needs an admin call to the Stripe API plus
    `refund_contribution`, and a policy for who can do it.
