@@ -44,6 +44,7 @@ begin
   assert v_err like '%onboarding%', format('unexpected error: %s', v_err);
 
   perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.attach_connect_account(v_builder, 'acct_test_123');
   perform public.set_connect_account(v_builder, 'acct_test_123', true, true);
   assert (select connect_payouts_enabled from public.profiles where id = v_builder),
     'the connect mirror should record payouts as enabled';

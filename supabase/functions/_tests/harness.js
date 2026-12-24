@@ -32,6 +32,25 @@ const stripeStub = {
       return globalThis.__nextEvent;
     },
   },
+  accounts: {
+    create: async (payload, opts) => {
+      stripeCalls.push({ kind: 'accounts.create', payload, opts });
+      if (globalThis.__stripeError) throw new Error(globalThis.__stripeError);
+      return { id: globalThis.__newAccountId || 'acct_created_1' };
+    },
+    createLoginLink: async (id) => {
+      stripeCalls.push({ kind: 'createLoginLink', id });
+      if (globalThis.__loginLinkError) throw new Error(globalThis.__loginLinkError);
+      return { url: 'https://connect.stripe.com/express/login_test' };
+    },
+  },
+  accountLinks: {
+    create: async (payload) => {
+      stripeCalls.push({ kind: 'accountLinks.create', payload });
+      if (globalThis.__stripeError) throw new Error(globalThis.__stripeError);
+      return { url: 'https://connect.stripe.com/setup/s/onboarding_test' };
+    },
+  },
   checkout: {
     sessions: {
       create: async (payload, opts) => {

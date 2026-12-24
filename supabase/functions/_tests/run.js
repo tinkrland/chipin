@@ -6,6 +6,7 @@ const H = require('./harness');
   const suites = [
     ['stripe-webhook', require('./stripe-webhook.test.js').run],
     ['stripe-checkout', require('./stripe-checkout.test.js').run],
+    ['connect-onboarding', require('./connect-onboarding.test.js').run],
     ['outbox-worker', require('./outbox-worker.test.js').run],
   ];
 

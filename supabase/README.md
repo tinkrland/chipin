@@ -73,12 +73,14 @@ supabase/
     20261222120000_chipin_fees_and_capacity.sql  settings, fee cover, reservations
     20261222130000_chipin_abuse_limits.sql settings, rate-limit counters
     20261224100000_chipin_outbox.sql       deliveries, routing, claims, the hold clock
-    20261224120000_chipin_payouts.sql      money out: ledger-bounded payouts, connect state
+    20261224120000_chipin_payouts.sql      money out: ledger-bounded payouts
+    20261224140000_chipin_connect.sql      connect onboarding state, requirements mirror
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
     outbox-worker/index.ts                 drains deliveries, expires lapsed holds
     payout-execute/index.ts                claims requested payouts, transfers, settles
+    connect-onboarding/index.ts            builder -> express account -> onboarding link
     .env.example
     _tests/                                runs the handlers against stubs, no Deno needed
   tests/
@@ -93,6 +95,7 @@ supabase/
     800_abuse_limits.sql                   counters, open-quote cap, hourly cap, pruning
     900_outbox.sql                         routing, exclusive claims, retries, dead letters
     1000_payouts.sql                       the ledger as the ceiling, settling once, overdraw
+    1100_connect.sql                       set-once account, one-way milestone, payout gate
     run.sh
 ```
 
@@ -360,6 +363,49 @@ mirrors `charges_enabled` and `payouts_enabled` onto the profile by account id.
 A payout is refused unless `payouts_enabled` is true.
 
 ---
+
+### Onboarding
+
+`functions/connect-onboarding` moves a builder through three states:
+
+| state | what happens |
+|---|---|
+| no connected account | create an Express account, attach it, return an onboarding link |
+| account exists, not yet payable | return a fresh onboarding link |
+| `connect_payouts_enabled` | return a link to their Express dashboard |
+
+Two rules in the schema back it up. The connected account id is **set once**
+(a trigger refuses a swap, because swapping it would orphan every transfer
+already made against the old account), and `connect_onboarded_at` is a
+one-way milestone, so a later restriction does not erase the fact that
+onboarding once completed.
+
+Onboarding links are never stored. They are single use and expire in minutes,
+so a cached one is a broken link, and storing it would put a live credential in
+a table for no reason.
+
+The account is created with `capabilities.transfers.requested`, which is what
+lets a marketplace send it money with separate charges and transfers. Without
+that capability the transfer in `payout-execute` is rejected, and the failure
+shows up much later than the cause.
+
+**On Express being legacy.** Stripe now labels Express connected accounts
+legacy and steers new platforms to the Accounts v2 API with configurations.
+This is built on v1 Express deliberately: it is supported today, it is the
+funds flow this schema already assumes, and v1 and v2 interoperate (a v2
+account id can be passed to v1 endpoints). The four Stripe calls live in four
+helpers at the top of `connect-onboarding`, so moving to v2 configurations is
+that file and nothing else. What it does not get you is v2's centralised
+identity data, which matters if chipin ever needs one account to be both a
+builder and a payer.
+
+`account.updated` is the only writer of onboarding state. The webhook mirrors
+`charges_enabled`, `payouts_enabled`, `details_submitted`, the outstanding
+`requirements.currently_due` list and any `disabled_reason`, so a dashboard can
+say "you still owe us a document" without calling Stripe on every page load.
+None of it decides whether money may move: `request_payout` still gates on
+`connect_payouts_enabled` alone, and `chipin.v_connect_status` exists so the UI
+asks one question (`can_receive_payouts`) rather than five.
 
 ## Running it
 
@@ -670,18 +716,14 @@ Money in, end to end, is now real. What is still missing, roughly in order:
 1. **Per-IP rate limiting and a captcha** on the guest path. Per-identity limits
    are in the database now (`0011`), but the database cannot see an IP, so this
    half has to live in `stripe-checkout`. It is still the biggest launch gap.
-2. **Creating the Express account.** Payouts, the transfer worker and the
-   Connect mirror all exist, but the step that *creates* an Express account and
-   returns an onboarding link does not. Until it does, `set_connect_account`
-   has to be seeded by hand.
-3. **A platform fee on top.** `platform:fees` is live now, holding whatever
+2. **A platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. A chipin margin on top of that is a second split on
    the same transaction, not a schema change.
-4. **Refund initiation from the app.** Refunds currently only flow Stripe →
+3. **Refund initiation from the app.** Refunds currently only flow Stripe →
    chipin. The reverse needs an admin call to the Stripe API plus
    `refund_contribution`, and a policy for who can do it.
-5. **Realtime** progress via Supabase Realtime on `v_item_progress`.
-6. **Frontend.** None of this assumes one.
+4. **Realtime** progress via Supabase Realtime on `v_item_progress`.
+5. **Frontend.** None of this assumes one.
 
 The outbox worker is built (`0014`, `functions/outbox-worker`), including the
 hold clock that closes the reservation-griefing gap. It ships with an

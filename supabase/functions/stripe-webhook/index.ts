@@ -239,6 +239,11 @@ Deno.serve(async (req: Request) => {
           id: string;
           charges_enabled?: boolean;
           payouts_enabled?: boolean;
+          details_submitted?: boolean;
+          requirements?: {
+            currently_due?: string[];
+            disabled_reason?: string | null;
+          };
         };
 
         const { data: profile } = await supabase
@@ -257,6 +262,9 @@ Deno.serve(async (req: Request) => {
           p_account_id: account.id,
           p_charges_enabled: account.charges_enabled ?? false,
           p_payouts_enabled: account.payouts_enabled ?? false,
+          p_details_submitted: account.details_submitted ?? null,
+          p_requirements_due: account.requirements?.currently_due ?? null,
+          p_disabled_reason: account.requirements?.disabled_reason ?? null,
         });
 
         outcomes.push({
