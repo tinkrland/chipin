@@ -94,8 +94,11 @@ three mechanisms, in order of how well they preserve the constraint:
 **merchant-locked virtual cards (stripe issuing).** issue a card funded by a
 bucket, locked to one merchant. the builder can spend it at runpod and nowhere
 else. this is the general answer: it works for any vendor with a card form, it
-needs no per-vendor integration, and the restriction is enforced by the card
-network rather than by our honour system.
+needs no per-vendor integration, and the restriction is enforced before the
+money moves rather than after.
+
+what "locked to one merchant" actually means in the api is worth being precise
+about, because the naive reading is wrong. see the next section.
 
 **direct vendor integration.** pay the vendor's api directly, or top up the
 account. the cleanest possible outcome, but it is one integration per vendor, so
@@ -106,6 +109,134 @@ back. weakest of the three, because the money has already left and we are only
 checking afterwards. acceptable for `object` and `experience`, which is exactly
 why those two kinds are the only ones allowed to use it.
 
+## how hcb locks a card to a merchant
+
+checked against the source rather than the marketing, because this decides
+whether the mechanism we pick can actually hold the constraint. hcb
+(`github.com/hackclub/hcb`) is the closest thing to a reference implementation:
+a fiscal sponsor issuing cards against org balances.
+
+the headline finding: **hcb does not use stripe's spend controls at all.** a
+grep for `spending_controls` on cards finds nothing. every restriction lives in
+a synchronous authorization webhook,
+`stripe_authorization_service/webhook/handle_issuing_authorization_request.rb`,
+which answers `approve?` for each `issuing_authorization.request` and returns
+`{approved, metadata}` with a `declined_reason` in the metadata. stripe allows
+two seconds and hcb spends them on a database read.
+
+why not the native controls: stripe's `spending_controls` covers categories,
+countries, card presence and limits, and **merchant id allowlists are still in
+private preview**. a category is too coarse to pin runpod, so hcb built the
+restriction themselves. that is the decisive fact for us too.
+
+their allowlist is three layers, any one of which can permit a charge:
+
+| layer | field | what it matches |
+|---|---|---|
+| network id | `merchant_lock` | stripe's merchant network id, an array |
+| category | `category_lock` | mcc codes, an array |
+| name | `keyword_lock` | a regex against the merchant name |
+
+the keyword layer exists for the vendors that have no stable network id, which
+is the honest admission that this problem has no clean solution.
+
+### the balance it checks is their own ledger
+
+`StripeCard#balance_available` reads `subledger.card_grant.balance_cents`, and
+that delegates to the grant's own `ledger`. stripe's issuing balance is a float
+they top up (`stripe_topups`); it is never the answer to "may this spend
+happen". the card is a spend surface on an existing account, not a new pot.
+
+this is exactly our `item:<id>:escrow`, which we already have. the mapping is
+one to one: a grant is an escrow account with a card attached.
+
+### two things they do that we should copy
+
+**cash is blocked by category, hard.** `CASH_WITHDRAWAL_CATEGORY_CODES` is
+`6010` (bank teller cash advance) and `6011` (atm). cash is the one mcc that
+converts a restricted gift into an unrestricted one, so for us it is not a
+setting, it is a permanent deny.
+
+**the decline reason is data, not a log line.** `merchant_not_allowed`,
+`inadequate_balance`, `event_frozen`, `cash_withdrawals_not_allowed` come back
+in the webhook response metadata, so the transaction row can explain itself to
+the user afterwards. our equivalent vocabulary is `vendor_mismatch`,
+`insufficient_escrow`, `item_not_funded`, `route_not_spendable`.
+
+### the hard part: we do not know the vendor's network id in advance
+
+a merchant network id only becomes knowable from a real authorization. hcb
+solves this two ways, and both are instructive:
+
+- `hackclub/yellow_pages`, their own gem, is a curated dataset mapping network
+  ids to names and categories, with a `missing_merchant_reporter` hook for ids
+  it has never seen.
+- when a charge is declined for `merchant_not_allowed`, the ui offers "permit
+  merchant" on that transaction, which appends the network id to the grant's
+  allowlist. that is trust on first use, with a human click as the gate.
+
+for chipin this is the real design constraint, and we have one advantage they
+do not: **we know the vendor when the bucket is created.** the item already
+names runpod or anthropic or neon. what we do not have is that vendor's network
+id, and there is no api that maps a domain to one. so the first authorization on
+a bucket is inherently a leap, and the design should say so out loud rather than
+pretend the lock is total:
+
+1. the item declares a vendor by name and domain (already implied by the preset
+   layer).
+2. the first authorization that matches the declared vendor's name or category
+   is pinned to the bucket, and is the one event that deserves a human or a
+   receipt.
+3. every authorization after that is a cheap comparison against the pinned id.
+
+### what we would do differently
+
+hcb's webhook decides per card. ours should decide per bucket, because the
+bucket is the unit of purpose: the card is a projection of `item:<id>:escrow`,
+so the webhook's job is "does this authorization belong to this item's vendor,
+and is there escrow", not "is this cardholder allowed to shop here".
+
+one api detail worth taking: if `pending_request.is_amount_controllable` is
+true, the webhook may approve **less** than requested. that is a clean way to
+make the escrow bound exact: approve `min(requested, escrow_remaining)` so a
+card physically cannot overdraw a bucket. hcb does not use it; we should.
+
+and one setting that is a real trap: if our webhook times out, stripe decides
+by the endpoint's timeout setting, and `Autopilot` can approve on our behalf.
+for a platform whose entire claim is that money cannot leave its bucket, the
+timeout must resolve to **decline**. a down service has to fail closed.
+
+## issuing or treasury
+
+both were on the table, so: **issuing, and not treasury.**
+
+treasury is a financial account: a dda or fbo account at stripe's bank partner,
+holding balances, supporting cards, transfers and global payouts. it answers
+"where does the money sit and how does it move by ach". it does not answer "may
+this spend happen", and its merchant controls are the same issuing machinery
+underneath.
+
+that is the wrong question for us. our escrow is a bookkeeping construct in our
+own ledger, deliberately not a bank account per bucket: 500 financial accounts
+is not a design, and the constraint we are enforcing is about *purpose*, not
+about *custody*. treasury would also put the float outside our own double-entry
+books, which is the thing we have been building all along.
+
+what issuing gives us that treasury does not is the synchronous authorization
+hook: a place to say no before the money moves. that is the whole product claim.
+
+two operational costs to accept with issuing, both visible in hcb:
+
+- **the issuing balance must be pre-funded.** stripe declines an authorization
+  when its own balance is short and the webhook never fires at all. so a float
+  has to be topped up ahead of spend, which means the escrow-to-float step is
+  ours to manage and reconcile.
+- **one more ledger to reconcile.** our books say escrow; stripe says float and
+  transactions. hcb reconciles with `canonical_transactions` and a
+  `stripe_missed_webhooks` job, which is a fair warning about the size of that
+  surface.
+
+"
 ## open question: registries
 
 a registry is not always a project. it can be an event, and it can have two
