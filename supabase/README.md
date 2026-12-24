@@ -76,6 +76,7 @@ supabase/
     20261224120000_chipin_payouts.sql      money out: ledger-bounded payouts
     20261224140000_chipin_connect.sql      connect onboarding state, requirements mirror
     20261224160000_chipin_edge_guard.sql   address limits, validated scope keys
+    20261224180000_chipin_buckets.sql      buckets must be sliceable; unit counts
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -98,6 +99,7 @@ supabase/
     1000_payouts.sql                       the ledger as the ceiling, settling once, overdraw
     1100_connect.sql                       set-once account, one-way milestone, payout gate
     1200_edge_guard.sql                    scope-key validation, address budgets
+    1300_buckets.sql                       the five brief buckets, unit math, the floor clash
     run.sh
 ```
 
@@ -454,6 +456,58 @@ anon grant, which is the bypass. The way through is to extract the body into
 revoke the anon grant. The gateway then reads `sub` from the JWT the platform
 already verified and passes it explicitly. That is the next slice, not a
 one-liner, which is why it is not in this one.
+
+## The bucket model
+
+chipin is not a wishlist of things. It is a list of **metered buckets**, and the
+unit is the smallest piece of one a backer can buy. That single decision has a
+consequence worth stating plainly, because it is the difference between this
+product and the one it is imitating:
+
+> **The unit's size is the funding granularity.**
+
+A bucket of twenty dollars of Claude credits is not one item priced at $20. It is
+twenty units of one dollar. Same total, completely different product: the first
+can only be bought whole, the second can be bought three dollars at a time. A
+one-unit bucket is a gift wearing a bucket's clothes, so it is refused:
+
+```sql
+alter table public.resource_items
+  add constraint resource_items_must_be_sliceable
+  check (qty_target_scaled > unit_scale);
+```
+
+The test suite proved the point by accident: the draft fixture was a one-unit
+item, and the constraint rejected it. It had been sitting there since the first
+migration.
+
+### Two ways to count the same bucket
+
+Progress is stored in scaled units because that is what the money math needs.
+Backers read whole units, so `v_item_progress` exposes both and `v_project_wishlist`
+is the ordered shelf they actually see:
+
+| column | reads as |
+|---|---|
+| `qty_funded_scaled` / `qty_target_scaled` | the bar, exact |
+| `unit_count_funded` / `unit_count_target` | "3 of 6 hours" |
+| `unit_count_available` | whole units still buyable, rounded **up** |
+
+Rounded up on purpose: half a month funded is still a month you can buy. The
+counts are for reading and sorting, never for money arithmetic.
+
+### Where the unit and the floor disagree
+
+`1300_buckets.sql` pins a real tension rather than hiding it. A $1.19 GPU hour
+means half an hour is $0.60, and the $2.00 checkout floor refuses it. So a preset
+whose unit is smaller than the floor silently forces a multi-unit minimum
+purchase: two hours, not one. The fine-grained presets (`neon-launch-cu-hour` at
+$0.10, `replicate-gpu-second` at $0.001) are worse, needing 20 and 2000 units
+respectively before a backer can pay at all.
+
+That is not a bug in either rule, it is the two rules colliding. The resolution
+is a product choice, and it belongs in the preset layer: either price presets so
+one unit clears the floor, or let an item carry its own floor.
 
 ## Running it
 

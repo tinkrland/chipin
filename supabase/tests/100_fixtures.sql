@@ -62,7 +62,7 @@ begin
 
   insert into public.resource_items
     (project_id, position, title, unit_label, unit_scale, unit_price_minor, qty_target_scaled)
-  values (v_draft, 0, 'Draft item', 'GPU hour', 1000, 400, 1000)
+  values (v_draft, 0, 'Draft item', 'GPU hour', 1000, 400, 2000)
   returning id into v_item_draft;
 
   insert into tests.ctx (k, v) values
