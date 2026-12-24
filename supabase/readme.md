@@ -87,6 +87,7 @@ supabase/
     20261224260000_chipin_fulfilment.sql   a plan, a lease, and the purchase that ends it
     20261224270000_chipin_domains.sql      registrars as a payee kind; a renewal is tld-scoped
     20261224280000_chipin_tax_allowance.sql  reserve is charge plus allowance; the allowance is never spent
+    20261224290000_chipin_registry_fees.sql  the registry fee is in the charge, not the allowance
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -121,6 +122,7 @@ supabase/
     2100_fulfilment.sql                    exclusive claims, price from the offer, unspent money back on the item
     2200_domains.sql                       a domain is held at one registrar, so the set is one
     2300_tax_allowance.sql                 a list price is not a budget; reserve is not spend
+    2400_registry_fees.sql                 the advertised price is not the charge
     run.sh
 ```
 

@@ -343,6 +343,63 @@ the .com column is the only one populated, because it is the one tld where all
 five publish a comparable renewal price. .dev, .io and the rest are a price row
 away and deliberately absent rather than guessed.
 
+## the charge is the all-in number
+
+`0028` made a bucket reserve more than the charge so tax cannot leave it short.
+`0029` fixes the other half: the number we were reserving against was not the
+charge.
+
+a .com renewal is not one number. the registrar bills its own price, then a
+registry fee on top, which for .com is icann's 20 cents per domain year. whois
+privacy is a third line at registrars that sell it. `0027` seeded the advertised
+renewal price and called it the charge, so at a registrar that adds the fee at
+checkout the charge was 20 cents light before tax ever applied. a percentage
+allowance covers that by luck, and luck is not a model.
+
+so an offer carries four numbers:
+
+| column | what it is |
+|---|---|
+| `unit_price_minor` | what the registrar advertises |
+| `flat_fee_minor` | the registry fee it bills separately, per unit |
+| `unit_charge_minor` | the two added together, generated |
+| `reserve_minor` | the charge plus the `0028` allowance |
+
+every reader of a price reads `unit_charge_minor`, never `unit_price_minor`, so
+the advertised price is not available to pass by accident.
+
+the distinction from the allowance matters, and is why this is not just a bigger
+allowance. tax is unknowable at listing time, so it is a margin that returns
+when it is not charged. a registry fee is knowable, so it is part of the charge,
+it is what the ledger records as spent, and it is visible in the option a
+builder picks from. an allowance for a known cost is a way of not knowing
+something we do know.
+
+the registrars disagree about whether the fee is inside the advertised number,
+so each row says which:
+
+| registrar | advertised | fee | charged | a bucket must hold |
+|---|---|---|---|---|
+| spaceship | $9.98 | $0.20 | $10.18 | $11.20 |
+| porkbun | $11.81 | $0.00 | $11.81 | $13.00 |
+| namecheap | $16.98 | $0.20 | $17.18 | $18.90 |
+| name.com | $19.99 | $0.20 | $20.19 | $22.21 |
+| godaddy | $21.99 | $0.20 | $22.19 | $24.41 |
+
+porkbun is the one registrar that states its price includes icann and any other
+fees. the other four are seeded as charging it, and name.com and godaddy are
+seeded that way because they are unverified rather than because they were
+checked. the two errors are not symmetric: assuming a fee that is included
+over-reserves 20 cents and the leftover leg returns it, while assuming it is
+included when it is not under-reserves and refuses the purchase. the first is
+free and the second is not.
+
+whois privacy is zero at all five today (porkbun free forever and never sold as
+an add-on, namecheap whoisguard free for life, the rest included). it is not a
+column of its own because it is not a different kind of thing: when a registrar
+charges for privacy, it is a mandatory per-unit charge and it belongs in
+`flat_fee_minor` next to the registry fee.
+
 ## the allowance, and why zero padding is a trap
 
 `0028` exists because `0027` priced a .com renewal at porkbun's list price and
