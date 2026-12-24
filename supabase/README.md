@@ -72,9 +72,11 @@ supabase/
     20261222110000_chipin_stripe.sql       checkout session + payment lookup plumbing
     20261222120000_chipin_fees_and_capacity.sql  settings, fee cover, reservations
     20261222130000_chipin_abuse_limits.sql settings, rate-limit counters
+    20261224100000_chipin_outbox.sql       deliveries, routing, claims, the hold clock
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
+    outbox-worker/index.ts                 drains deliveries, expires lapsed holds
     .env.example
     _tests/                                runs the handlers against stubs, no Deno needed
   tests/
@@ -87,6 +89,7 @@ supabase/
     600_stripe.sql                         attach, lookup, expire, live-checkout expiry rule
     700_fees_capacity.sql                  gross-up, floor boundaries, reservations
     800_abuse_limits.sql                   counters, open-quote cap, hourly cap, pruning
+    900_outbox.sql                         routing, exclusive claims, retries, dead letters
     run.sh
 ```
 
@@ -136,6 +139,10 @@ announced exactly once, and a failed email can be retried without touching money
 | `attach_provider_session(contribution_id, provider, session_id)` | service role | Binds a Checkout Session to a contribution, once |
 | `lookup_contribution(provider, session_id, payment_ref)` | service role | Finds a contribution from whatever id Stripe is holding |
 | `expire_contribution(provider, event_id, contribution_id, reason)` | service role | A lapsed checkout, distinct from a failure |
+| `claim_outbox(worker, limit, lock_seconds, channels)` | service role | Takes an exclusive, channel-scoped batch |
+| `complete_outbox(delivery_id, worker)` | service role | Only the claim holder may mark it delivered |
+| `fail_outbox(delivery_id, worker, error, max_attempts)` | service role | Schedules a retry, or dead-letters it |
+| `quotes_needing_session_expiry(limit)` | service role | Holds that have outlived the hold clock |
 
 Example: two backers cover two of six GPU hours.
 
@@ -221,13 +228,13 @@ sliding one is a deliberate trade. A caller can burst across a boundary, which
 at 60 per hour is not worth the extra machinery.
 
 **What this does not fix, and what does.** One attacker with one identity and
-one live checkout can still hold an item until Stripe expires the session, up to
-24 hours. Per-identity limits cannot see that, and capping how much a single
-backer may hold would break the product, because covering the whole tab is a
-feature rather than an attack. The real fix is for cron to *expire the Stripe
-session* when the quote window lapses, so the row releases capacity the way an
-abandoned quote already does. That needs the outbox worker, which is why it is
-next.
+one live checkout can still hold an item until the hold clock runs out, because
+per-identity limits cannot see a session, and capping how much a single backer
+may hold would break the product: covering the whole tab is a feature rather
+than an attack. The fix is in the outbox worker. Once a session has been held
+longer than `max_checkout_hold_minutes`, the worker asks Stripe to expire it and
+then releases the row, so capacity comes back the same way an abandoned quote
+does. See [the outbox](#the-outbox).
 
 Guest scopes are emails, so a guest can rotate them. Identity limits are
 advisory for guests; per-IP limits belong at the edge, where the IP is actually
@@ -478,6 +485,83 @@ for the unhappy paths.
 
 ---
 
+## The outbox
+
+`chipin.domain_events` has been written since `0003` and nothing has ever read
+it. `outbox-worker` is the reader, and it is deliberately thin: the database owns
+every invariant, so the worker is a loop that can crash without losing anything.
+
+### Two tables, not one
+
+The event log stays append-only. Delivery state lives in
+`chipin.outbox_deliveries`, one row per (event, channel), and a redelivery cannot
+rewrite history. That split is the reason `0014` did not have to weaken the
+append-only trigger from `0003`.
+
+Routing is a table, `chipin.event_routes`, so adding a channel is a row rather
+than a migration. A channel the worker is not configured for is never claimed, so
+its deliveries stay queued instead of being acknowledged and lost. That is why an
+unset `RESEND_API_KEY` costs you nothing.
+
+### The payload carries no addresses
+
+Events carry ids and money. The worker resolves the recipient at send time,
+through `contributions.contributor_email` or, failing that, `auth.users`. An
+immutable log should not quietly become a copy of everyone's email address, and
+this way deleting a user actually deletes their address.
+
+### Claiming is exclusive, and delivery is at-least-once
+
+`claim_outbox` takes rows with `FOR UPDATE SKIP LOCKED`, stamps `locked_by` and
+bumps `attempts` in one statement. Only the holder may complete or fail a
+delivery, so a slow worker cannot be undercut by a fast one.
+
+Exactly-once across a network boundary is a lie. A worker that dies between
+sending and completing gets its delivery retried, so the honest guarantee is
+at-least-once plus handlers that tolerate a duplicate receipt email. No money
+moves through this function, which is what keeps that tolerable.
+
+Retries follow a fixed ladder, `30s, 60s, 2m, 4m, 8m, 16m, 32m, then hourly`,
+and after eight attempts the delivery is dead. Dead letters are never claimed
+again; `chipin.v_outbox_health` is where you watch them. A rising dead count means
+a handler is broken, not that the queue is.
+
+Permanent failures skip the ladder. A missing recipient will still be missing in
+an hour, so it is dead-lettered on the first attempt instead of burning eight.
+
+### The hold clock
+
+This is the fix for the gap `0012` opened. `claim_expired_quotes` skips anything
+with a live checkout, which is right, but Stripe's ceiling is 24 hours, so one
+unpaid session could freeze an item for a day.
+
+`attach_provider_session` now stamps `session_attached_at`, and once a hold is
+older than `max_checkout_hold_minutes` (120 by default) the worker:
+
+1. retrieves the session, because a `complete` session must not be expired
+   underneath a payment that is about to be credited,
+2. expires it at Stripe if it is still `open`,
+3. releases the row through `expire_contribution`, with a deterministic event id
+   so a retry is a no-op.
+
+Step 1 is not paranoia. Without it, a cron tick racing a webhook would expire the
+session and then refuse the payment.
+
+### Running it
+
+```bash
+supabase functions deploy outbox-worker
+
+# every minute
+curl -X POST "$SUPABASE_URL/functions/v1/outbox-worker" \
+     -H "x-chipin-worker-secret: $WORKER_SECRET"
+```
+
+The worker fails closed. No `WORKER_SECRET` means a 500, not an open door,
+because anything that can call it can write to every table.
+
+---
+
 ## Decisions you may want to revisit
 
 These are deliberate, and each one is easy to change later:
@@ -521,17 +605,18 @@ Money in, end to end, is now real. What is still missing, roughly in order:
 1. **Per-IP rate limiting and a captcha** on the guest path. Per-identity limits
    are in the database now (`0011`), but the database cannot see an IP, so this
    half has to live in `stripe-checkout`. It is still the biggest launch gap.
-2. **Outbox worker.** Drain `chipin.domain_events` into email/Discord/analytics.
-   Nothing consumes it yet, so notifications are silent. It also owns the one
-   real fix for reservation griefing: expiring a live checkout session when its
-   quote window lapses, so the hold is released early.
-3. **Payouts.** `project:<id>:available` is the balance to pay out against.
+2. **Payouts.** `project:<id>:available` is the balance to pay out against.
    Stripe Connect; the ledger already has the account for it.
-4. **A platform fee on top.** `platform:fees` is live now, holding whatever
+3. **A platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. A chipin margin on top of that is a second split on
    the same transaction, not a schema change.
-5. **Refund initiation from the app.** Refunds currently only flow Stripe →
+4. **Refund initiation from the app.** Refunds currently only flow Stripe →
    chipin. The reverse needs an admin call to the Stripe API plus
    `refund_contribution`, and a policy for who can do it.
-6. **Realtime** progress via Supabase Realtime on `v_item_progress`.
-7. **Frontend.** None of this assumes one.
+5. **Realtime** progress via Supabase Realtime on `v_item_progress`.
+6. **Frontend.** None of this assumes one.
+
+The outbox worker is built (`0014`, `functions/outbox-worker`), including the
+hold clock that closes the reservation-griefing gap. It ships with an
+`analytics` channel that acknowledges without delivering, on purpose: that is
+where a real sink plugs in.

@@ -43,6 +43,11 @@ const stripeStub = {
         stripeCalls.push({ kind: 'retrieve', id });
         return globalThis.__existingSession;
       },
+      expire: async (id) => {
+        stripeCalls.push({ kind: 'expire', id });
+        if (globalThis.__expireThrows) throw new Error('cannot expire');
+        return { id, status: 'expired' };
+      },
     },
   },
 };
@@ -68,9 +73,22 @@ function makeClient() {
       };
       return chain;
     },
+    auth: {
+      admin: {
+        getUserById: async (id) => {
+          const users = globalThis.__users || {};
+          return { data: { user: users[id] ? { id, email: users[id] } : null }, error: null };
+        },
+      },
+    },
     async rpc(name, args) {
       rpcCalls.push({ name, args });
       if (globalThis.__rpcError) return { data: null, error: { message: globalThis.__rpcError } };
+      // A queue lets a test drive a loop: claim, claim, then empty.
+      const queue = (globalThis.__rpcQueue || {})[name];
+      if (Array.isArray(queue)) {
+        return { data: queue.length ? queue.shift() : [], error: null };
+      }
       const canned = (globalThis.__rpcResults || {})[name];
       return {
         data: canned === undefined ? [{ applied: true, id: 'x', status: 'paid' }] : canned,
@@ -137,7 +155,9 @@ function reset() {
   globalThis.__env = { ...BASE_ENV };
   globalThis.__db = {};
   globalThis.__rpcResults = {};
+  globalThis.__rpcQueue = {};
   globalThis.__rpcError = null;
+  globalThis.__users = {};
   globalThis.__createThrows = false;
   globalThis.__nextEvent = null;
   globalThis.__nextSession = null;
