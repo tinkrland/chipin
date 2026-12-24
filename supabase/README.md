@@ -78,6 +78,7 @@ supabase/
     20261224160000_chipin_edge_guard.sql   address limits, validated scope keys
     20261224180000_chipin_buckets.sql      buckets must be sliceable; unit counts
     20261224190000_chipin_purpose.sql      gift kind -> disbursement route, frozen once funded
+    20261224200000_chipin_proof.sql        receipts: corroboration vs precondition, fulfilment
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -102,6 +103,7 @@ supabase/
     1200_edge_guard.sql                    scope-key validation, address budgets
     1300_buckets.sql                       the five brief buckets, unit math, the floor clash
     1400_purpose.sql                       compute can never become cash; purpose freezes
+    1500_proof.sql                         who may prove, what counts, fulfilment needs both
     run.sh
 ```
 
@@ -418,6 +420,18 @@ say "you still owe us a document" without calling Stripe on every page load.
 None of it decides whether money may move: `request_payout` still gates on
 `connect_payouts_enabled` alone, and `chipin.v_connect_status` exists so the UI
 asks one question (`can_receive_payouts`) rather than five.
+
+## Proof of spend
+
+A receipt is the only thing between restricted money and cash, so `0020` makes
+it structural: `fulfil_item` refuses a bucket that has no proof, and refuses one
+that is not funded. Fulfilled is terminal, because money already sent to a
+vendor cannot be quietly reopened by a later refund.
+
+Throne's equivalent is a self-attested "Complete" that affects nothing, which
+is right for a gift you already hold and wrong here. See
+`docs/registries-and-rail.md` for how proof differs by route, and why a savings
+rail needs a provider webhook rather than a receipt.
 
 ## The edge guard
 
