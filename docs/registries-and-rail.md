@@ -33,29 +33,54 @@ A separate `registries` table was the other option and it loses: every money
 invariant, view and RLS policy would need writing twice, and the two would drift
 apart within a month.
 
-## The savings rail is a destination, not a ledger
+## A 529 is not escrow, and not a rail we forward along
 
-The brief was explicit: connect to existing 529 fund apps as a rail, do not
-invent a savings product.
+I had this wrong on the first pass. A 529 plan is:
 
-That fits `gift_kind = 'savings'` -> `disbursement_route = 'vendor_direct'`
-already enforced in `0019`. The 529 provider is the vendor: money is forwarded
-to it, and the beneficiary's plan is credited by them, not by us. We never hold
-a savings balance, which is the point, because holding one would make us a
-financial institution with a compliance surface we do not want.
+- an account operated by a state or educational institution, for a **designated
+  beneficiary**, whose earnings are free of federal tax when spent on qualified
+  education expenses. Contributions are not deductible (IRS);
+- **owned and controlled by the account owner**, usually a parent, not by the
+  person giving money and not by us;
+- gifted into through a **code the account owner generates and shares** (Ugift
+  and similar), which deposits straight into the plan and is invested on
+  receipt;
+- **irrevocable**. No holding period, no refund, no disbursement step, because
+  there is nothing left to disburse. The restriction on use is enforced by tax
+  law (tax plus a 10% penalty on earnings for non-qualified use), not by a
+  platform.
 
-Two consequences worth naming:
+So the correct model is not "a rail we forward to" and certainly not escrow. It
+is a **destination we link to**, and `0021` adds a route that says exactly that:
 
-1. **The rail needs a reconciliation path.** A 529 provider credits the plan
-   asynchronously, so the bucket's progress has to be confirmed by their webhook
-   or API, not by our Stripe capture alone. Same shape as `account.updated`: one
-   verified inbound event, one database call.
-2. **`savings` should be its own route, not `vendor_direct`.** A 529
-   contribution is forwarded *at contribution time* and never sits in escrow,
-   while `vendor_direct` means we hold funds and pay later. Modelling both as
-   `vendor_direct` would make "how much is sitting in escrow" unanswerable for
-   savings buckets. Add `'rail'` to `chipin_disbursement_route` when the first
-   rail is integrated, with `pass-through` semantics and no escrow account.
+```
+'vendor_direct'  we hold the money and pay the vendor
+'reimbursement'  the builder buys it, we pay them back against a receipt
+'refund_only'    nothing leaves but a refund
+'external'       we hold nothing at all; the backer pays the provider
+```
+
+`savings` is pinned to `external`, and an external bucket must carry
+`external_url` or it cannot be created, because a savings bucket with no
+destination is a promise rather than a gift.
+
+### The invariant that follows
+
+**No contribution may ever exist for an external bucket.** It is a trigger on
+`public.contributions`, not a check inside `start_contribution`, so a later code
+path that forgets to ask still cannot capture money we would then be unable to
+refund, escrow, disburse or prove.
+
+Two things this costs us, both honest:
+
+1. **Progress is not ours to know.** There is no webhook from a 529 plan to us.
+   We can record intent and a link, and that is all. The view says so:
+   `chipin_holds_funds` is false for these buckets, and it must never be
+   presented as money raised.
+2. **We cannot verify the link belongs to the beneficiary.** Only the account
+   owner can generate the code, so we take their word. That is a trust problem
+   the schema cannot solve, and pretending otherwise would be worse than
+   surfacing it.
 
 ## Proof, by route
 
@@ -65,7 +90,7 @@ Two consequences worth naming:
 |---|---|---|
 | `vendor_direct` | corroboration | we paid the vendor, the transfer is the evidence |
 | `reimbursement` | precondition | without a receipt it is cash with extra steps |
-| `rail` | provider webhook | the provider is the source of truth, not the builder |
+| `external` | nothing to prove | we never touch the money, so there is no claim for us to audit |
 
 Throne's version is a self-attested "Complete" that affects nothing. That works
 for a gift you already hold. It does not work when the money is restricted,

@@ -79,6 +79,7 @@ supabase/
     20261224180000_chipin_buckets.sql      buckets must be sliceable; unit counts
     20261224190000_chipin_purpose.sql      gift kind -> disbursement route, frozen once funded
     20261224200000_chipin_proof.sql        receipts: corroboration vs precondition, fulfilment
+    20261224210000_chipin_external.sql     the external route: 529 is a destination, not escrow
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -104,6 +105,7 @@ supabase/
     1300_buckets.sql                       the five brief buckets, unit math, the floor clash
     1400_purpose.sql                       compute can never become cash; purpose freezes
     1500_proof.sql                         who may prove, what counts, fulfilment needs both
+    1600_external.sql                      a bucket we do not fund refuses to be funded
     run.sh
 ```
 
