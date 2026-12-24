@@ -237,6 +237,65 @@ two operational costs to accept with issuing, both visible in hcb:
   surface.
 
 "
+## the payee set and the quote
+
+`0025` turns the two tiers into columns, and adds the arithmetic that decides
+what a budget actually buys.
+
+an item now declares `binding_scope` and `resource_key`:
+
+| binding | promise | payees | unit |
+|---|---|---|---|
+| `provider` | the named product, e.g. claude | exactly one | may be the vendor's own unit |
+| `category` | fungible capacity, e.g. h100 hours | a named set | money, always |
+
+the category tier can only be `api_credits` or `compute`, because a
+subscription month belongs to one vendor, a registrar renewal belongs to one
+registrar, and a 529 is an external rail that chipin never funds.
+
+the unit rule is the interesting one. "category buckets cannot name a brand
+unit" would be copy, and copy cannot be enforced. so it is enforced as
+arithmetic instead: `unit_price_minor = unit_scale`, which says one unit of
+quantity costs one minor unit, i.e. the quantity *is* money. a bucket priced at
+1000 milli-units for $1 fails the check and cannot be created, whatever its
+label says.
+
+`item_payees` is the set. two guards make it more than a list:
+
+- **a payee must be able to sell the resource.** amd developer cloud is mi300x
+  only, so it cannot be in an h100 bucket. this is the mistake the brief
+  invited, and it is now a `23514` rather than a bad month later.
+- **the set freezes once backed**, exactly like `disbursement_route` in 0019.
+  the destination a backer saw is the destination that gets paid. the winner
+  inside the set is chosen later, when the merchant is finally known, which is
+  also when the merchant-locked card can be issued.
+
+a category bucket with no payee cannot be backed at all, enforced on the
+contribution rather than in the rpc, so a raw insert cannot slip past it.
+
+### the quote is arithmetic, not judgement
+
+`chipin.purchase_quote(item, budget)` defaults the budget to the item's escrow
+and answers one question: which payee in the frozen set delivers the most for
+this money. ties break on cost, then slug, so the answer never depends on row
+order. both helpers are pure integer and `immutable`, so a quote is
+reproducible from the offer row alone.
+
+the surcharge is inside the cost, not beside it. openrouter charges 5.5% with
+an 80 cent floor on card credit purchases, so a $20 budget buys 1895 cents of
+credit and not a cent more. that number is a test.
+
+a minimum is a refusal, not a round-up. an offer whose `min_purchase_minor`
+exceeds the budget drops out of the quote instead of spending more than the
+bucket holds.
+
+offers are append-only observations with a `captured_at` and a `source_url`,
+and the newest row per payee and resource wins. a price change is a new row,
+never an update, so a quote can always be explained afterwards.
+
+what is still missing: nothing calls this at fulfilment. the quote is a plan,
+and a plan is not a purchase, which is the same gap `settle_disbursement` has.
+
 ## open question: registries
 
 a registry is not always a project. it can be an event, and it can have two

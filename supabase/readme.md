@@ -83,6 +83,7 @@ supabase/
     20261224220000_chipin_beneficiary.sql  host vs beneficiary; a plan names who it is for
     20261224230000_chipin_create_contribution.sql  the actor is a parameter; anon loses the door
     20261224240000_chipin_item_escrow.sql  money lands on the item; payouts retired
+    20261224250000_chipin_purchase.sql     payee sets, binding scope, the purchase quote
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -113,6 +114,7 @@ supabase/
     1700_beneficiary.sql                   baby shower vs birthday; build logs need a project
     1800_entry_points.sql                  anon has no door; the gateway cannot be impersonated
     1900_escrow.sql                        money leaves its own item, only where its route allows
+    2000_purchase.sql                      a payee must be able to sell it; the set freezes; the quote is arithmetic
     run.sh
 ```
 
