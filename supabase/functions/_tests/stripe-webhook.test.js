@@ -131,6 +131,44 @@ async function run() {
   r = await handler(new Request('https://x/webhook', { method: 'POST', body: '{}' }));
   H.check('missing signature is 400', r.status === 400, r.status);
 
+  // 14. connect onboarding lands through the same verified endpoint
+  H.reset();
+  globalThis.__db.profiles = { id: 'prof-1' };
+  let r14 = await send({
+    id: 'evt_acct_1',
+    type: 'account.updated',
+    data: { object: { id: 'acct_1', charges_enabled: true, payouts_enabled: true } },
+  });
+  let body14 = await r14.json();
+  let acct = H.rpcCalls.filter((c) => c.name === 'set_connect_account');
+  H.check('account.updated is applied', body14.outcomes[0].applied === true);
+  H.check('and mirrors payouts as enabled', body14.outcomes[0].reason === 'payouts_enabled');
+  H.check('by profile id, not metadata', acct[0]?.args.p_profile_id === 'prof-1');
+  H.check('with the account id', acct[0]?.args.p_account_id === 'acct_1');
+  H.check('and both flags', acct[0]?.args.p_payouts_enabled === true && acct[0]?.args.p_charges_enabled === true);
+
+  H.reset();
+  globalThis.__db.profiles = { id: 'prof-1' };
+  let r15 = await send({
+    id: 'evt_acct_2',
+    type: 'account.updated',
+    data: { object: { id: 'acct_1', charges_enabled: true, payouts_enabled: false } },
+  });
+  let body15 = await r15.json();
+  H.check('a disabled account reports payouts_disabled', body15.outcomes[0].reason === 'payouts_disabled');
+
+  H.reset();
+  globalThis.__db.profiles = null;
+  let r16 = await send({
+    id: 'evt_acct_3',
+    type: 'account.updated',
+    data: { object: { id: 'acct_unknown', payouts_enabled: true } },
+  });
+  let body16 = await r16.json();
+  H.check('an unknown account is not applied', body16.outcomes[0].applied === false);
+  H.check('and says why', body16.outcomes[0].reason === 'unknown_account');
+  H.check('and writes nothing', H.rpcCalls.filter((c) => c.name === 'set_connect_account').length === 0);
+
 }
 
 module.exports = { run };

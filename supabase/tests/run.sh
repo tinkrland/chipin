@@ -35,7 +35,10 @@ echo "==> fixtures"
 run_pg "$HERE/100_fixtures.sql" 2>/dev/null
 
 failed=0
-for f in "$HERE"/[2-9]*.sql; do
+# ls -v, not a glob: a glob sorts lexicographically, so 1000_ would run before
+# 200_. The numeric prefix is an order, so it has to sort as a number.
+while IFS= read -r f; do
+  case "$(basename "$f")" in 000_*|100_*) continue ;; esac
   printf '==> %s ... ' "$(basename "$f")"
   if run_pg "$f" >/tmp/chipin_test_out.log 2>/tmp/chipin_test_err.log; then
     echo "pass"
@@ -44,7 +47,7 @@ for f in "$HERE"/[2-9]*.sql; do
     grep -vE "NOTICE:" /tmp/chipin_test_out.log /tmp/chipin_test_err.log || true
     failed=1
   fi
-done
+done < <(ls -v "$HERE"/[0-9]*.sql)
 
 if [ "$failed" -ne 0 ]; then
   echo "==> FAILED"

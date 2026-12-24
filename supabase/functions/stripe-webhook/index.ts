@@ -231,6 +231,42 @@ Deno.serve(async (req: Request) => {
         break;
       }
 
+      case 'account.updated': {
+        // Stripe tells us when a builder finishes (or loses) onboarding. The
+        // event carries the connected account id, so the profile is found by
+        // the mirrored id rather than by metadata we set earlier.
+        const account = event.data.object as {
+          id: string;
+          charges_enabled?: boolean;
+          payouts_enabled?: boolean;
+        };
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('stripe_connect_id', account.id)
+          .maybeSingle();
+
+        if (!profile) {
+          outcomes.push({ handled: event.type, applied: false, reason: 'unknown_account' });
+          break;
+        }
+
+        await call('set_connect_account', {
+          p_profile_id: profile.id,
+          p_account_id: account.id,
+          p_charges_enabled: account.charges_enabled ?? false,
+          p_payouts_enabled: account.payouts_enabled ?? false,
+        });
+
+        outcomes.push({
+          handled: event.type,
+          applied: true,
+          reason: account.payouts_enabled ? 'payouts_enabled' : 'payouts_disabled',
+        });
+        break;
+      }
+
       default:
         // Everything else is noise for us. Acknowledge so Stripe stops retrying.
         outcomes.push({ handled: event.type, applied: false, reason: 'ignored_event' });

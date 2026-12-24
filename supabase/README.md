@@ -73,10 +73,12 @@ supabase/
     20261222120000_chipin_fees_and_capacity.sql  settings, fee cover, reservations
     20261222130000_chipin_abuse_limits.sql settings, rate-limit counters
     20261224100000_chipin_outbox.sql       deliveries, routing, claims, the hold clock
+    20261224120000_chipin_payouts.sql      money out: ledger-bounded payouts, connect state
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
     outbox-worker/index.ts                 drains deliveries, expires lapsed holds
+    payout-execute/index.ts                claims requested payouts, transfers, settles
     .env.example
     _tests/                                runs the handlers against stubs, no Deno needed
   tests/
@@ -90,6 +92,7 @@ supabase/
     700_fees_capacity.sql                  gross-up, floor boundaries, reservations
     800_abuse_limits.sql                   counters, open-quote cap, hourly cap, pruning
     900_outbox.sql                         routing, exclusive claims, retries, dead letters
+    1000_payouts.sql                       the ledger as the ceiling, settling once, overdraw
     run.sh
 ```
 
@@ -293,6 +296,68 @@ instead of quietly reducing what a project received.
 
 `public.checkout_terms()` exposes the floor and the fee parameters to the client,
 so a Chip In button can warn before someone hits the floor.
+
+## Money out
+
+A payout is the only operation that moves money off the platform, so the
+database owns all of it.
+
+### The ceiling is the ledger
+
+There is no `balance` column. `chipin.project_available_minor(project_id)` is
+credits minus debits on `project:<id>:available`, and `request_payout` refuses
+anything above it. Same reasoning as the progress bar: a stored number is a
+number that can drift, and this one would drift into paying out money that is
+not there.
+
+`request_payout` locks the project row, so two concurrent requests serialise and
+the second one sees the first one's debit. It then debits `available`
+immediately and credits `project:<id>:payouts_pending`. The money is still the
+project's, it is just no longer spendable twice.
+
+### Three legs, one settlement
+
+| step | debit | credit |
+|---|---|---|
+| request | `available` | `payouts_pending` |
+| settle | `payouts_pending` | `platform:clearing` |
+| fail or cancel | `payouts_pending` | `available` |
+
+Settling is guarded by a unique index on `(payout_id, 'payout')`. A retried
+transfer cannot book twice whatever the application code does, which is the same
+trick that makes a replayed webhook harmless.
+
+### `available_minor` is allowed to go negative
+
+A refund after a payout is a real event. Clamping the balance at zero would hide
+it and make the next payout look fundable. Instead the books go negative, the
+view shows it, and `request_payout` refuses while it is negative. Someone has to
+notice and settle it, which is the right amount of friction.
+
+### The floor is a batching policy
+
+Connect charges 0.25% + 25c per transfer and $2 per monthly active account. A $5
+payout costs 26c, which is 5.2%. A $25 payout costs 31c, which is 1.2%.
+`min_payout_minor` defaults to 2500 for that reason rather than for tidiness.
+
+### What the worker decides, and what it refuses to decide
+
+`functions/payout-execute` claims requested payouts, creates a Stripe transfer
+with an idempotency key of `chipin-payout-<id>`, and calls `confirm_payout`. It
+never computes a balance and never books anything itself.
+
+Failures are split on purpose. Transient ones (network, 5xx, rate limit) leave
+the row locked and say nothing, because the lock TTL is the retry. Permanent
+ones (bad account, closed account) fail the payout, which returns the money to
+`available` so the builder can ask again.
+
+One case is logged loudly rather than swallowed: a transfer that succeeds while
+`confirm_payout` fails. The money moved and the books did not record it. That
+needs a human, not a retry.
+
+Connect state arrives through the same verified webhook: `account.updated`
+mirrors `charges_enabled` and `payouts_enabled` onto the profile by account id.
+A payout is refused unless `payouts_enabled` is true.
 
 ---
 
@@ -605,8 +670,10 @@ Money in, end to end, is now real. What is still missing, roughly in order:
 1. **Per-IP rate limiting and a captcha** on the guest path. Per-identity limits
    are in the database now (`0011`), but the database cannot see an IP, so this
    half has to live in `stripe-checkout`. It is still the biggest launch gap.
-2. **Payouts.** `project:<id>:available` is the balance to pay out against.
-   Stripe Connect; the ledger already has the account for it.
+2. **Creating the Express account.** Payouts, the transfer worker and the
+   Connect mirror all exist, but the step that *creates* an Express account and
+   returns an onboarding link does not. Until it does, `set_connect_account`
+   has to be seeded by hand.
 3. **A platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. A chipin margin on top of that is a second split on
    the same transaction, not a schema change.
