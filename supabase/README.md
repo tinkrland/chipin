@@ -77,6 +77,7 @@ supabase/
     20261224140000_chipin_connect.sql      connect onboarding state, requirements mirror
     20261224160000_chipin_edge_guard.sql   address limits, validated scope keys
     20261224180000_chipin_buckets.sql      buckets must be sliceable; unit counts
+    20261224190000_chipin_purpose.sql      gift kind -> disbursement route, frozen once funded
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -100,6 +101,7 @@ supabase/
     1100_connect.sql                       set-once account, one-way milestone, payout gate
     1200_edge_guard.sql                    scope-key validation, address budgets
     1300_buckets.sql                       the five brief buckets, unit math, the floor clash
+    1400_purpose.sql                       compute can never become cash; purpose freezes
     run.sh
 ```
 
@@ -306,6 +308,11 @@ instead of quietly reducing what a project received.
 so a Chip In button can warn before someone hits the floor.
 
 ## Money out
+
+**Read `docs/disbursement-model.md` first.** The payout path in `0015` is a
+free-flow cash fund, which the brief later ruled out. `0019` records each item's
+purpose and forbids vendor-backed money from ever being paid as cash, but the
+ledger still pools at project level. Per-item escrow is the next slice.
 
 A payout is the only operation that moves money off the platform, so the
 database owns all of it.
