@@ -142,6 +142,74 @@ async function run() {
   r = await handler(new Request('https://x/checkout', { method: 'OPTIONS' }));
   H.check('answers CORS preflight', r.status === 200, r.status);
 
+  // ---------------------------------------------------------------- guard ----
+  const realFetch = globalThis.fetch;
+
+  // the address limit
+  H.reset(); seed();
+  globalThis.__rpcResults.consume_ip_limit = 0;
+  r = await post({ contribution_id: CID }, { 'x-forwarded-for': '203.0.113.9' });
+  const limited = await r.json();
+  H.check('an address over its limit is 429', r.status === 429, r.status);
+  H.check('and says how long to wait', limited.retry_after_seconds === 3600, limited);
+  H.check('and sets Retry-After', r.headers.get('retry-after') === '3600');
+  H.check('without creating a session', H.stripeCalls.length === 0, H.stripeCalls.length);
+
+  // under the limit, and the key is the client hop, not the proxy
+  H.reset(); seed();
+  globalThis.__rpcResults.consume_ip_limit = 3;
+  r = await post({ contribution_id: CID }, { 'x-forwarded-for': '203.0.113.9, 10.0.0.1, 10.0.0.2' });
+  H.check('a request under the limit proceeds', r.status === 200, r.status);
+  const limitCall = H.rpcCalls.find((c) => c.name === 'consume_ip_limit');
+  H.check('counted against the first hop only', limitCall?.args.p_ip === '203.0.113.9', limitCall?.args);
+  H.check('under its own action', limitCall?.args.p_action === 'stripe_checkout', limitCall?.args);
+
+  // no address at all: the identity limits still apply, so this is not a block
+  H.reset(); seed();
+  r = await post({ contribution_id: CID });
+  H.check('a request with no address still works', r.status === 200, r.status);
+  H.check('and is not counted against an address',
+    !H.rpcCalls.some((c) => c.name === 'consume_ip_limit'));
+
+  // the guard failing is not a free pass
+  H.reset(); seed();
+  globalThis.__rpcError = 'boom';
+  r = await post({ contribution_id: CID }, { 'x-forwarded-for': '203.0.113.9' });
+  H.check('an unavailable guard is 503', r.status === 503, r.status);
+  globalThis.__rpcError = null;
+
+  // the captcha
+  H.reset(); seed();
+  globalThis.__env.CAPTCHA_SECRET = 'secret';
+  r = await post({ contribution_id: CID });
+  const noToken = await r.json();
+  H.check('a missing captcha token is 403', r.status === 403, r.status);
+  H.check('and says why', noToken.reason === 'captcha_missing', noToken);
+
+  H.reset(); seed();
+  globalThis.__env.CAPTCHA_SECRET = 'secret';
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ success: true }) });
+  r = await post({ contribution_id: CID, captcha_token: 'tok' });
+  H.check('a solved captcha proceeds', r.status === 200, r.status);
+
+  H.reset(); seed();
+  globalThis.__env.CAPTCHA_SECRET = 'secret';
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ success: false }) });
+  r = await post({ contribution_id: CID, captcha_token: 'tok' });
+  const failed = await r.json();
+  H.check('a rejected captcha is 403', r.status === 403, r.status);
+  H.check('and says why', failed.reason === 'captcha_failed', failed);
+
+  H.reset(); seed();
+  globalThis.__env.CAPTCHA_SECRET = 'secret';
+  globalThis.fetch = async () => { throw new Error('network'); };
+  r = await post({ contribution_id: CID, captcha_token: 'tok' });
+  const down = await r.json();
+  H.check('a captcha outage is not a free pass', r.status === 403, r.status);
+  H.check('and is reported as unreachable', down.reason === 'captcha_unreachable', down);
+
+  globalThis.fetch = realFetch;
+
 }
 
 module.exports = { run };

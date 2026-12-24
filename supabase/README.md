@@ -75,6 +75,7 @@ supabase/
     20261224100000_chipin_outbox.sql       deliveries, routing, claims, the hold clock
     20261224120000_chipin_payouts.sql      money out: ledger-bounded payouts
     20261224140000_chipin_connect.sql      connect onboarding state, requirements mirror
+    20261224160000_chipin_edge_guard.sql   address limits, validated scope keys
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -96,6 +97,7 @@ supabase/
     900_outbox.sql                         routing, exclusive claims, retries, dead letters
     1000_payouts.sql                       the ledger as the ceiling, settling once, overdraw
     1100_connect.sql                       set-once account, one-way milestone, payout gate
+    1200_edge_guard.sql                    scope-key validation, address budgets
     run.sh
 ```
 
@@ -146,6 +148,7 @@ announced exactly once, and a failed email can be retried without touching money
 | `lookup_contribution(provider, session_id, payment_ref)` | service role | Finds a contribution from whatever id Stripe is holding |
 | `expire_contribution(provider, event_id, contribution_id, reason)` | service role | A lapsed checkout, distinct from a failure |
 | `claim_outbox(worker, limit, lock_seconds, channels)` | service role | Takes an exclusive, channel-scoped batch |
+| `consume_ip_limit(ip, action, max, window)` | service role | Counts an attempt against an address. 0 means refused |
 | `complete_outbox(delivery_id, worker)` | service role | Only the claim holder may mark it delivered |
 | `fail_outbox(delivery_id, worker, error, max_attempts)` | service role | Schedules a retry, or dead-letters it |
 | `quotes_needing_session_expiry(limit)` | service role | Holds that have outlived the hold clock |
@@ -406,6 +409,51 @@ say "you still owe us a document" without calling Stripe on every page load.
 None of it decides whether money may move: `request_payout` still gates on
 `connect_payouts_enabled` alone, and `chipin.v_connect_status` exists so the UI
 asks one question (`can_receive_payouts`) rather than five.
+
+## The edge guard
+
+Two things the database cannot do, because it never sees an address.
+
+`stripe-checkout` now runs the cheapest gates first, before any database read
+and before any Stripe call: verify the captcha token, then spend one unit of the
+address budget. Both are reported in the response body, so a rejection is
+diagnosable from the client rather than being an anonymous 403.
+
+The address budget is the same race-free counter from `0011` with an `ip:` scope
+prefix. The scope key is validated first: it is attacker-supplied, it lands in a
+text primary key, and an unvalidated string there is a way to write unbounded
+rows with chosen content. Anything that is not address-shaped is refused, not
+stored.
+
+Only the first hop of `x-forwarded-for` is used. The rest of that list is
+proxies, and keying on the last entry would give every caller behind a proxy the
+same budget.
+
+Three failure modes are deliberate:
+
+| situation | behaviour | why |
+|---|---|---|
+| no captcha secret configured | allows, and says `captcha_not_configured` | refusing everything until an operator adds a key makes the function undeployable, and silence would look like protection |
+| captcha service unreachable | refuses | an outage must not become a free pass |
+| address limit RPC errors | 503 | a guard that fails open is not a guard |
+
+### What this does not close yet
+
+`start_contribution` is still callable directly from a browser with the anon
+key, so it never passes through an edge function and the address limit cannot
+apply to it. Identity limits, the open-quote cap and the capacity reservation
+all still bind there, so this is not wide open, but a caller rotating guest
+emails can create quotes without an address check.
+
+Closing it properly needs contributions to go through a gateway, and that
+collides with identity: a gateway calling the function with the service role
+loses `auth.uid()`, and one calling it with the caller's JWT still needs the
+anon grant, which is the bypass. The way through is to extract the body into
+`chipin.create_contribution(p_actor, ...)`, expose
+`public.start_contribution_for(p_actor, ...)` to the service role only, and
+revoke the anon grant. The gateway then reads `sub` from the JWT the platform
+already verified and passes it explicitly. That is the next slice, not a
+one-liner, which is why it is not in this one.
 
 ## Running it
 
@@ -713,9 +761,10 @@ before launch.
 
 Money in, end to end, is now real. What is still missing, roughly in order:
 
-1. **Per-IP rate limiting and a captcha** on the guest path. Per-identity limits
-   are in the database now (`0011`), but the database cannot see an IP, so this
-   half has to live in `stripe-checkout`. It is still the biggest launch gap.
+1. **The contribution gateway.** Address limits and the captcha now run in
+   `stripe-checkout` (`0017`), but `start_contribution` is still reachable
+   directly with the anon key, so neither applies to it. See "What this does not
+   close yet" above for the shape of the fix. This is the biggest launch gap.
 2. **A platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. A chipin margin on top of that is a second split on
    the same transaction, not a schema change.

@@ -14,6 +14,7 @@
 
 import Stripe from 'npm:stripe@17';
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { clientIp, verifyCaptcha } from '../_shared/guard.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -125,7 +126,12 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'server_not_configured' }, 500);
   }
 
-  let body: { contribution_id?: string; success_url?: string; cancel_url?: string };
+  let body: {
+    contribution_id?: string;
+    success_url?: string;
+    cancel_url?: string;
+    captcha_token?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -139,6 +145,47 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false },
   });
+
+  // ------------------------------------------------------------- the guard --
+  // Cheapest gates first, before any database read or any Stripe call. Both are
+  // reported in the response so a failure is diagnosable from the client.
+  const ip = clientIp(req);
+  if (!ip) {
+    // The gateway sets the forwarded header, so this means a local or unusual
+    // deployment rather than a caller stripping it. The identity limits in the
+    // database still apply; only the address limit is skipped.
+    console.warn('checkout: no client ip on the request, ip limit skipped');
+  }
+
+  const captcha = await verifyCaptcha(body.captcha_token, Deno.env.get('CAPTCHA_SECRET'), ip);
+  if (!captcha.ok) {
+    return json({ error: 'captcha_required', reason: captcha.reason }, 403);
+  }
+
+  if (ip) {
+    const { data: used, error: limitErr } = await supabase.rpc('consume_ip_limit', {
+      p_ip: ip,
+      p_action: 'stripe_checkout',
+      p_window_seconds: 3600,
+    });
+    if (limitErr) {
+      console.error('checkout: ip limit unavailable', limitErr.message);
+      return json({ error: 'guard_unavailable' }, 503);
+    }
+    if (!used) {
+      return new Response(
+        JSON.stringify({ error: 'rate_limited', retry_after_seconds: 3600 }),
+        {
+          status: 429,
+          headers: {
+            ...CORS,
+            'Content-Type': 'application/json',
+            'Retry-After': '3600',
+          },
+        },
+      );
+    }
+  }
 
   // ---------------------------------------------------------------- the row --
   const { data: contribution, error: cErr } = await supabase

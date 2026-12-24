@@ -127,6 +127,8 @@ globalThis.Deno = {
 };
 
 const TMP = path.join(os.tmpdir(), 'chipin-fn-loaded.js');
+const GUARD_SRC = path.join(__dirname, '..', '_shared', 'guard.ts');
+const GUARD_TMP = path.join(os.tmpdir(), 'chipin-guard-loaded.js');
 
 /** Transpile a function file, load it, and return the Deno.serve handler. */
 function load(file) {
@@ -136,6 +138,19 @@ function load(file) {
     /import\s+\{\s*createClient\s*\}\s+from\s+'npm:@supabase\/supabase-js@2';/,
     'const { createClient } = globalThis.__supabase;',
   );
+
+  // Shared modules are real files, not stubs: transpile them alongside so the
+  // code under test is the code that ships.
+  if (src.includes("'../_shared/guard.ts'")) {
+    const guard = fs.readFileSync(GUARD_SRC, 'utf8');
+    fs.writeFileSync(
+      GUARD_TMP,
+      ts.transpileModule(guard, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText,
+    );
+    src = src.replace("'../_shared/guard.ts'", `'${GUARD_TMP}'`);
+  }
 
   const out = ts.transpileModule(src, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
