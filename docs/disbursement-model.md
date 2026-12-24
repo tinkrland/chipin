@@ -343,6 +343,54 @@ the .com column is the only one populated, because it is the one tld where all
 five publish a comparable renewal price. .dev, .io and the rest are a price row
 away and deliberately absent rather than guessed.
 
+## the allowance, and why zero padding is a trap
+
+`0028` exists because `0027` priced a .com renewal at porkbun's list price and
+let a bucket be priced at exactly that. a registrar charges the list price plus
+whatever its tax rules add on top, and the card authorization has to cover the
+whole charge. a bucket priced at 1181 is a bucket that buys nothing, and the
+owner did nothing wrong.
+
+so an offer carries a `tax_bps` allowance, and two numbers come out of it:
+
+| registrar | charged | a bucket must hold |
+|---|---|---|
+| spaceship | $9.98 | $10.98 |
+| porkbun | $11.81 | $13.00 |
+| namecheap | $16.98 | $18.68 |
+| name.com | $19.99 | $21.99 |
+| godaddy | $21.99 | $24.19 |
+
+`cost_minor` is what the merchant charges. `reserve_minor` is the charge plus
+the allowance, and it is what a bucket must hold to buy the thing.
+
+**the allowance is reserved, never recorded as spent.** that distinction is the
+design. if the allowance went into cost, `record_purchase` would report money
+leaving for `platform:clearing` that the card never charged, and the ledger
+would be wrong in the one direction nobody checks. instead the purchase records
+the charge, the leftover returns to the item's escrow, and the allowance that
+was not needed comes back to the bucket. a bucket holding $13.00 that buys one
+porkbun renewal spends $11.81 and keeps $1.19.
+
+delivery is solved against the reserve, not the cost, so a quote never promises
+a unit the money cannot cover after tax. at porkbun, 1299 buys nothing, 1300
+buys one year, and 2599 buys two, because 1181 twice with the allowance is 2599.
+
+what the allowance is **not**: a tax rate. tax depends on the card's
+jurisdiction and the merchant's registration, neither of which is known when a
+bucket is listed. at a us registrar paid by a us-issued card it is usually zero,
+which is why the allowance comes back rather than being spent. it is a margin
+for the cases where it is not zero, and for the drift between the day a price
+was captured and the day it is charged: .com renewal prices move annually, and
+porkbun moved theirs on 1 november 2026.
+
+a domain bucket priced at the list price is refused when it names a registrar,
+because naming one is the moment the price can be checked against it. the
+general version of that question is `purchase_quote`'s and is answered at
+fulfilment as `below_minimum`; a domain bucket is the case where the answer is
+knowable at listing time and must be, because there is one payee and no cheaper
+alternative to fall back on.
+
 ## fulfilment: a plan, a lease, a purchase
 
 `0026` closes the gap the last two slices left open. a disbursement could sit in

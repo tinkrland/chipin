@@ -71,7 +71,7 @@ begin
   insert into public.resource_items (
     project_id, position, title, unit_label, unit_scale, unit_price_minor,
     qty_target_scaled, gift_kind, binding_scope, resource_key
-  ) values (v_proj, 301, 'another year of the .com', 'domain year', 1, 1181, 10,
+  ) values (v_proj, 301, 'another year of the .com', 'domain year', 1, 1300, 10,
             'domain', 'provider', 'domain_com')
   returning id into v_dom;
 
@@ -85,7 +85,7 @@ begin
   insert into public.resource_items (
     project_id, position, title, unit_label, unit_scale, unit_price_minor,
     qty_target_scaled, gift_kind, binding_scope, resource_key
-  ) values (v_proj, 303, 'a .com with no registrar named', 'domain year', 1, 1181, 10,
+  ) values (v_proj, 303, 'a .com with no registrar named', 'domain year', 1, 1300, 10,
             'domain', 'provider', 'domain_com')
   returning id into v_bare;
 
@@ -219,8 +219,9 @@ begin
     raise exception 'expected the domain contribution to be captured';
   end if;
 
-  if chipin.item_escrow_minor(v_dom) <> 1181 then
-    raise exception 'expected 1181 held for one domain year, got %', chipin.item_escrow_minor(v_dom);
+  -- 1300 held: porkbun's 1181 charge plus the 10% allowance. 0028 is why.
+  if chipin.item_escrow_minor(v_dom) <> 1300 then
+    raise exception 'expected 1300 held for one domain year, got %', chipin.item_escrow_minor(v_dom);
   end if;
 
   -- ---------------------------------------------------------- the quote ---
@@ -228,6 +229,8 @@ begin
   if v_row.payee_slug <> 'porkbun' then
     raise exception 'expected the quote to name the one registrar, got %', v_row.payee_slug;
   end if;
+  -- the charge is the registrar's 1181. the allowance is reserved, not spent,
+  -- so the cost the quote reports does not include it.
   if v_row.delivered_scaled <> 1 or v_row.cost_minor <> 1181 then
     raise exception 'expected $11.81 to buy one domain year, got % for %',
       v_row.delivered_scaled, v_row.cost_minor;
@@ -237,7 +240,7 @@ begin
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', v_builder::text, true);
 
-  v_d := public.request_disbursement(v_dom, 'vendor', 'porkbun', 1181, 'key-dom-disb');
+  v_d := public.request_disbursement(v_dom, 'vendor', 'porkbun', 1300, 'key-dom-disb');
   perform set_config('request.jwt.claim.role', 'service_role', true);
 
   select * into v_plan from chipin.plan_disbursement(v_d.id);
@@ -257,10 +260,11 @@ begin
     raise exception 'expected one year for 1181, got % for %', v_p.delivered_scaled, v_p.cost_minor;
   end if;
 
-  -- the whole request was spent, so nothing goes back to the bucket
+  -- the allowance was not charged, so it comes back to the bucket instead of
+  -- being recorded as spent. 1300 held, 1181 charged, 119 back.
   v_bal := chipin.item_escrow_minor(v_dom);
-  if v_bal <> 0 then
-    raise exception 'expected nothing left on the bucket, got %', v_bal;
+  if v_bal <> 119 then
+    raise exception 'expected the unused allowance back on the bucket, got %', v_bal;
   end if;
 
   select status into v_row from chipin.disbursements where id = v_d.id;

@@ -86,6 +86,7 @@ supabase/
     20261224250000_chipin_purchase.sql     payee sets, binding scope, the purchase quote
     20261224260000_chipin_fulfilment.sql   a plan, a lease, and the purchase that ends it
     20261224270000_chipin_domains.sql      registrars as a payee kind; a renewal is tld-scoped
+    20261224280000_chipin_tax_allowance.sql  reserve is charge plus allowance; the allowance is never spent
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -119,6 +120,7 @@ supabase/
     2000_purchase.sql                      a payee must be able to sell it; the set freezes; the quote is arithmetic
     2100_fulfilment.sql                    exclusive claims, price from the offer, unspent money back on the item
     2200_domains.sql                       a domain is held at one registrar, so the set is one
+    2300_tax_allowance.sql                 a list price is not a budget; reserve is not spend
     run.sh
 ```
 
