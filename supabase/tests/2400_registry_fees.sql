@@ -85,7 +85,7 @@ begin
   -- the charge is generated, so it cannot drift from its parts
   select count(*) into v_n
   from public.payee_offers
-  where unit_charge_minor <> unit_price_minor + flat_fee_minor;
+  where unit_charge_minor <> unit_price_minor + registry_fee_minor + privacy_fee_minor;
   if v_n <> 0 then
     raise exception 'expected the charge to equal price plus fee on every offer, % disagree', v_n;
   end if;

@@ -356,13 +356,14 @@ renewal price and called it the charge, so at a registrar that adds the fee at
 checkout the charge was 20 cents light before tax ever applied. a percentage
 allowance covers that by luck, and luck is not a model.
 
-so an offer carries four numbers:
+so an offer carries five numbers:
 
 | column | what it is |
 |---|---|
 | `unit_price_minor` | what the registrar advertises |
-| `flat_fee_minor` | the registry fee it bills separately, per unit |
-| `unit_charge_minor` | the two added together, generated |
+| `registry_fee_minor` | icann's fee, where the registrar bills it separately |
+| `privacy_fee_minor` | whois privacy, where the registrar sells it |
+| `unit_charge_minor` | the three added together, generated |
 | `reserve_minor` | the charge plus the `0028` allowance |
 
 every reader of a price reads `unit_charge_minor`, never `unit_price_minor`, so
@@ -394,11 +395,31 @@ over-reserves 20 cents and the leftover leg returns it, while assuming it is
 included when it is not under-reserves and refuses the purchase. the first is
 free and the second is not.
 
-whois privacy is zero at all five today (porkbun free forever and never sold as
-an add-on, namecheap whoisguard free for life, the rest included). it is not a
-column of its own because it is not a different kind of thing: when a registrar
-charges for privacy, it is a mandatory per-unit charge and it belongs in
-`flat_fee_minor` next to the registry fee.
+the two flat fees are separate columns because they have two reasons, which
+`0030` learned from gen.xyz:
+
+| registrar | advertised | registry | privacy | charged | a bucket must hold |
+|---|---|---|---|---|---|
+| spaceship | $9.98 | $0.20 | $0.00 | $10.18 | $11.20 |
+| porkbun | $11.81 | $0.00 | $0.00 | $11.81 | $13.00 |
+| namecheap | $16.98 | $0.20 | $0.00 | $17.18 | $18.90 |
+| name.com | $19.99 | $0.20 | $0.00 | $20.19 | $22.21 |
+| godaddy | $21.99 | $0.20 | $0.00 | $22.19 | $24.41 |
+| gen.xyz (.xyz) | $15.00 | $0.00 | $1.00 | $16.00 | $17.60 |
+
+the registry fee is icann's, unavoidable, and the same 20 cents at every
+registrar, because no registrar sets it. privacy is the registrar's own product,
+optional at checkout, and it varies: free at all five .com registrars and a
+dollar a year at gen.xyz. gen.xyz is also the row that proves the columns cannot
+be one: its .xyz is 15.00 including icann fees, so a combined column would report
+a dollar of icann fee that icann does not charge.
+
+we buy privacy anyway, and that is a policy rather than a rule of the domain
+business. a gifted domain whose whois record is public carries the details of
+whoever registered it, which on a gift registry is the host, on a page that
+strangers read. so the fee is in the charge, it is what the ledger records as
+spent, and it shows in the option. an optional charge that we always accept is
+not optional, and the column is where that decision is visible.
 
 ## the allowance, and why zero padding is a trap
 

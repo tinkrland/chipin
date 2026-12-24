@@ -46,10 +46,12 @@ begin
 
   select currency into v_cur from public.projects where id = v_proj;
 
-  -- ------------------------------------------------ the five are registrars ---
+  -- ------------------------------------------------ the registrars are registrars ---
+  -- six of them since 0030 added gen.xyz, which sells .xyz and not .com, so the
+  -- .com options below are still five
   select count(*) into v_n from public.payees where payee_kind = 'registrar';
-  if v_n <> 5 then
-    raise exception 'expected five registrars, got %', v_n;
+  if v_n <> 6 then
+    raise exception 'expected six registrars, got %', v_n;
   end if;
 
   select count(*) into v_n

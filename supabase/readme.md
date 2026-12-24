@@ -88,6 +88,7 @@ supabase/
     20261224270000_chipin_domains.sql      registrars as a payee kind; a renewal is tld-scoped
     20261224280000_chipin_tax_allowance.sql  reserve is charge plus allowance; the allowance is never spent
     20261224290000_chipin_registry_fees.sql  the registry fee is in the charge, not the allowance
+    20261224300000_chipin_privacy_fees.sql   the registry fee and whois privacy are two columns
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -123,6 +124,7 @@ supabase/
     2200_domains.sql                       a domain is held at one registrar, so the set is one
     2300_tax_allowance.sql                 a list price is not a budget; reserve is not spend
     2400_registry_fees.sql                 the advertised price is not the charge
+    2500_privacy_fees.sql                  two flat fees, two reasons; gen.xyz sells privacy
     run.sh
 ```
 
