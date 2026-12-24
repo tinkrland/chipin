@@ -82,11 +82,12 @@ supabase/
     20261224210000_chipin_external.sql     the external route: 529 is a destination, not escrow
     20261224220000_chipin_beneficiary.sql  host vs beneficiary; a plan names who it is for
     20261224230000_chipin_create_contribution.sql  the actor is a parameter; anon loses the door
+    20261224240000_chipin_item_escrow.sql  money lands on the item; payouts retired
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
     outbox-worker/index.ts                 drains deliveries, expires lapsed holds
-    payout-execute/index.ts                claims requested payouts, transfers, settles
+    payout-execute/index.ts                dead since 0024: payouts are retired, see below
     connect-onboarding/index.ts            builder -> express account -> onboarding link
     contribute/index.ts                    the guest door: guard, verify the token, then write
     .env.example
@@ -111,6 +112,7 @@ supabase/
     1600_external.sql                      a bucket we do not fund refuses to be funded
     1700_beneficiary.sql                   baby shower vs birthday; build logs need a project
     1800_entry_points.sql                  anon has no door; the gateway cannot be impersonated
+    1900_escrow.sql                        money leaves its own item, only where its route allows
     run.sh
 ```
 
@@ -155,7 +157,11 @@ announced exactly once, and a failed email can be retried without touching money
 | `create_profile(handle, display_name)` | auth | first-run profile |
 | `apply_payment_event(provider, event_id, contribution_id, ref, amount, payload)` | service role | the only path from money to progress |
 | `record_payment_failure(provider, event_id, contribution_id, code, payload)` | service role | declined capture |
-| `refund_contribution(contribution_id, reason)` | service role | reverses the ledger, reopens the item |
+| `refund_contribution(contribution_id, reason)` | service role | reverses the ledger out of the item's escrow, reopens the item |
+| `request_disbursement(item_id, destination_kind, destination_ref, amount, key)` | auth | the owner asks for one item's money to leave, to the destination its route allows |
+| `settle_disbursement(disbursement_id, provider_ref)` | service role | money left; `disbursed_pending` -> `platform:clearing` |
+| `fail_disbursement(disbursement_id, reason)` | service role | money returns to that item's escrow |
+| `request_payout(project_id, amount, key)` | retired | raises; money leaves per item now |
 | `claim_expired_quotes(limit)` | service role | cron housekeeping, `SKIP LOCKED` |
 | `prune_rate_limits(keep)` | service role | cron housekeeping for the abuse counters |
 | `attach_provider_session(contribution_id, provider, session_id)` | service role | binds a checkout session to a contribution, once |
@@ -319,45 +325,71 @@ so a chip in button can warn before someone hits the floor.
 
 ## money out
 
-**read `docs/disbursement-model.md` first.** the payout path in `0015` is a
-free-flow cash fund, which the brief later ruled out. `0019` records each item's
-purpose and forbids vendor-backed money from ever being paid as cash, but the
-ledger still pools at project level. per-item escrow is the next slice.
+**read `docs/disbursement-model.md` first.** this section is mostly history:
+`0024` replaced the payout path with per-item escrow. what follows describes the
+ledger rules that survived, then what changed.
 
-a payout is the only operation that moves money off the platform, so the
-database owns all of it.
+the short version of what changed:
+
+| before 0024 | since 0024 |
+|---|---|
+| capture credits `project:<id>:available` | capture credits `item:<id>:escrow` |
+| one pot per project | one pot per bucket |
+| `request_payout(project, amount)` | `request_disbursement(item, destination, amount)` |
+| the bound was the project balance | the bound is that item's escrow |
+| any destination | only the destination the route allows |
+
+`request_payout` now raises. it is kept, rather than dropped, so an old client
+gets a sentence explaining the replacement instead of a missing function.
+
+moving money off the platform is the one operation the database owns
+completely, so all of it is still enforced in sql.
 
 ### the ceiling is the ledger
 
-there is no `balance` column. `chipin.project_available_minor(project_id)` is
-credits minus debits on `project:<id>:available`, and `request_payout` refuses
-anything above it. same reasoning as the progress bar: a stored number is a
-number that can drift, and this one would drift into paying out money that is
-not there.
+there is no `balance` column. `chipin.item_escrow_minor(item_id)` is credits
+minus debits on `item:<id>:escrow`, and `request_disbursement` refuses anything
+above it. same reasoning as the progress bar: a stored number is a number that
+can drift, and this one would drift into spending money that is not there.
 
-`request_payout` locks the project row, so two concurrent requests serialise and
-the second one sees the first one's debit. it then debits `available`
-immediately and credits `project:<id>:payouts_pending`. the money is still the
-project's, it is just no longer spendable twice.
+`request_disbursement` locks the item row, so two concurrent requests serialise
+and the second one sees the first one's debit. it then debits escrow
+immediately and credits `item:<id>:disbursed_pending`. the money is still that
+item's, it is just no longer spendable twice.
 
 ### three legs, one settlement
 
 | step | debit | credit |
 |---|---|---|
-| request | `available` | `payouts_pending` |
-| settle | `payouts_pending` | `platform:clearing` |
-| fail or cancel | `payouts_pending` | `available` |
+| request | `item:<id>:escrow` | `item:<id>:disbursed_pending` |
+| settle | `item:<id>:disbursed_pending` | `platform:clearing` |
+| fail | `item:<id>:disbursed_pending` | `item:<id>:escrow` |
 
-settling is guarded by a unique index on `(payout_id, 'payout')`. a retried
-transfer cannot book twice whatever the application code does, which is the same
-trick that makes a replayed webhook harmless.
+settling and failing are guarded by the row's own status: only a `requested`
+disbursement can move, and only once. a settled or failed row is history, so
+reversing one is a new row rather than an edit.
 
-### `available_minor` is allowed to go negative
+### escrow is allowed to go negative
 
-a refund after a payout is a real event. clamping the balance at zero would hide
-it and make the next payout look fundable. instead the books go negative, the
-view shows it, and `request_payout` refuses while it is negative. someone has to
+a refund after a disbursement is a real event: the money is already with the
+vendor. clamping the balance at zero would hide it and make the next
+disbursement look fundable. instead escrow goes negative, `v_item_escrow` shows
+it, and `request_disbursement` refuses while it is negative. someone has to
 notice and settle it, which is the right amount of friction.
+
+### why the pot had to go
+
+`0015` bounded a payout by the project's balance, and a project balance is a
+shared pot: money raised for a gpu hour could be withdrawn and spent on a
+domain. `0019` recorded each item's purpose, but recording is not enforcing, and
+the money still pooled.
+
+after `0024` there is no account in which two buckets share a balance. the
+enforcement is therefore structural rather than procedural: `request_disbursement`
+cannot pay bucket b out of bucket a's money because bucket b's escrow account
+holds nothing. the route check then narrows it further, so a `vendor_direct`
+bucket can only ever pay a vendor, and a `refund_only` or `external` bucket can
+only ever pay nobody.
 
 ### the floor is a batching policy
 
@@ -425,9 +457,13 @@ builder and a payer.
 `charges_enabled`, `payouts_enabled`, `details_submitted`, the outstanding
 `requirements.currently_due` list and any `disabled_reason`, so a dashboard can
 say "you still owe us a document" without calling stripe on every page load.
-none of it decides whether money may move: `request_payout` still gates on
-`connect_payouts_enabled` alone, and `chipin.v_connect_status` exists so the ui
-asks one question (`can_receive_payouts`) rather than five.
+none of it decides whether money may move: `request_disbursement` gates a
+reimbursement on `connect_payouts_enabled` alone, and `chipin.v_connect_status`
+exists so the ui asks one question (`can_receive_payouts`) rather than five.
+
+that gate applies to reimbursements only. a vendor payment needs no onboarding
+at all, because chipin pays the vendor rather than the builder's account, which
+is why the two destinations are not interchangeable.
 
 ## proof of spend
 
@@ -871,10 +907,16 @@ money in, end to end, is now real. what is still missing, roughly in order:
 2. **a platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. a chipin margin on top of that is a second split on
    the same transaction, not a schema change.
-3. **refund initiation from the app.** refunds currently only flow stripe →
+3. **a disbursement worker.** `settle_disbursement` and `fail_disbursement`
+   exist and are tested, but nothing calls them yet, so a requested disbursement
+   waits. `functions/payout-execute` is the shape to copy and is now dead code:
+   it claims payouts, which can no longer be created. the replacement has to
+   actually pay a vendor, which is the merchant-locked card question in
+   `docs/disbursement-model.md`, not a transfer to a builder.
+4. **refund initiation from the app.** refunds currently only flow stripe →
    chipin. the reverse needs an admin call to the stripe api plus
    `refund_contribution`, and a policy for who can do it.
-4. **realtime** progress via supabase realtime on `v_item_progress`.
+5. **realtime** progress via supabase realtime on `v_item_progress`.
 5. **frontend.** none of this assumes one.
 
 the outbox worker is built (`0014`, `functions/outbox-worker`), including the

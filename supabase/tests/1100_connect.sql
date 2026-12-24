@@ -8,6 +8,7 @@ do $$
 declare
   v_builder  uuid := tests.id('builder');
   v_stranger uuid := tests.id('stranger');
+  v_probe    uuid;
   v_proj     uuid := tests.id('project');
   v_p        public.profiles;
   v_err      text;
@@ -103,11 +104,25 @@ begin
   assert not v_status.can_receive_payouts, 'a restricted account cannot be paid';
   assert v_status.requirements_outstanding = 1;
 
-  -- 13. payouts stay gated on the flag, not on the milestone
+  -- 13. a reimbursement stays gated on the flag, not on the milestone
+  -- since 0024 the money leaves per item, so the vehicle is a reimbursement
+  -- bucket: that is the only route that pays the person rather than a vendor.
+  insert into public.resource_items (
+    project_id, position, title, unit_label, unit_scale, unit_price_minor,
+    qty_target_scaled, gift_kind
+  ) values (
+    v_proj, 90, 'connect probe', 'hour', 1000, 1000, 5000, 'object'
+  )
+  returning id into v_probe;
+
+  assert (select disbursement_route from public.resource_items where id = v_probe) = 'reimbursement',
+    'an object bucket must derive to reimbursement';
+
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', v_stranger::text, true);
   begin
-    perform public.request_payout(v_proj, 2500, 'key-connect-0001');
+    perform public.request_disbursement(
+      v_probe, 'reimbursement', 'https://example.com/receipt', 100, 'key-connect-0001');
     raise exception 'expected a stranger to be refused as an owner';
   exception when sqlstate '42501' then null;
   end;
@@ -117,8 +132,9 @@ begin
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', v_builder::text, true);
   begin
-    perform public.request_payout(v_proj, 2500, 'key-connect-0002');
-    raise exception 'expected onboarding to gate the payout';
+    perform public.request_disbursement(
+      v_probe, 'reimbursement', 'https://example.com/receipt', 100, 'key-connect-0002');
+    raise exception 'expected onboarding to gate the reimbursement';
   exception when sqlstate '22023' then v_err := sqlerrm;
   end;
   assert v_err like '%onboarding%', format('unexpected error: %s', v_err);

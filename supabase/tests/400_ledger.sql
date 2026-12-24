@@ -21,9 +21,17 @@ begin
   from chipin.v_account_balances;
   assert v_imbal = 0, format('ledger does not balance by %s minor units', v_imbal);
 
-  assert (select balance_minor from chipin.v_account_balances
-           where account_code = 'project:' || tests.id('project')::text || ':available') = 2400,
-         'the project should hold $24.00 before any refund';
+  -- since 0024 the money lands on the items, not on the project. the project
+  -- account is still read here, and still must be zero: a non-zero balance would
+  -- mean something credited a pooled pot that no longer exists.
+  -- coalesce because an account with no entries has no row at all, and a
+  -- missing row must read as zero rather than as null.
+  assert coalesce((select balance_minor from chipin.v_account_balances
+           where account_code = 'project:' || tests.id('project')::text || ':available'), 0) = 0,
+         'nothing may credit the project pot any more';
+  assert (select coalesce(sum(balance_minor), 0) from chipin.v_account_balances
+           where account_code like 'item:%:escrow') = 2400,
+         'the items should hold $24.00 before any refund';
   assert (select balance_minor from chipin.v_account_balances
            where account_code = 'platform:clearing') = -2400;
 
@@ -38,8 +46,9 @@ begin
          'the item must reopen when it falls back under target';
   assert (select progress_bp from public.v_item_progress where item_id = v_gpu) = 3333;
 
-  assert (select balance_minor from chipin.v_account_balances
-           where account_code = 'project:' || tests.id('project')::text || ':available') = 800;
+  assert (select coalesce(sum(balance_minor), 0) from chipin.v_account_balances
+           where account_code like 'item:%:escrow') = 800,
+         'the refund came out of the item that was backed, leaving $8.00';
   select coalesce(sum(balance_minor), 0) into v_imbal from chipin.v_account_balances;
   assert v_imbal = 0, 'still balanced after the refund';
 

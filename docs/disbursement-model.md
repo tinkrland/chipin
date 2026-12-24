@@ -48,20 +48,44 @@ and it would otherwise be one update away.
 `v_project_wishlist` exposes `can_disburse`, which is false for a
 `vendor_direct` bucket that names no vendor. a backer can see that before giving.
 
-## what is still missing
+## what shipped
 
-the ledger still pools a project's money into `project:<id>:available`. the
-purpose is recorded but not yet structural. three changes remain:
+`0024` moved the money, so the purpose is now structural rather than recorded.
+the three changes that were pending:
 
-1. **per-item escrow.** capture should credit `item:<id>:escrow` rather than the
-   project pot, so the money is bound to the bucket at the ledger level. then
-   `project_available_minor` becomes the sum of its items' escrow, and a payout
-   cannot be funded from a different bucket's money.
-2. **disbursement, not withdrawal.** replace `request_payout` with
-   `request_disbursement(item_id, destination)` where the destination is the
-   item's vendor. the rpc refuses any destination that is not the item's vendor.
-3. **refund from escrow.** a failed or abandoned bucket returns money to its
-   backers from its own escrow account, never to the builder.
+1. **per-item escrow.** capture credits `item:<id>:escrow` instead of the
+   project pot. `project_available_minor` is now the sum of its items' escrows
+   rather than a ledger account, so it keeps its meaning without giving anything
+   a pot to share.
+2. **disbursement, not withdrawal.** `request_payout` raises, and
+   `request_disbursement(item_id, destination_kind, destination_ref, amount, key)`
+   replaces it. the amount is bounded by that item's escrow, and the destination
+   kind must be the one the item's route allows: a `vendor_direct` bucket pays a
+   vendor, a `reimbursement` bucket pays the person, `refund_only` and `external`
+   pay nobody.
+3. **refund from escrow.** a refund debits the same item's escrow. if the money
+   has already left, escrow goes negative and stays negative, so the debt is
+   visible and the bucket cannot be spent again before it is settled.
+
+what the constraint now rests on:
+
+| layer | what it stops |
+|---|---|
+| the escrow account | spending bucket a's money on bucket b, because they share no balance |
+| the route check | paying a vendor bucket as cash, and paying a refund-only bucket at all |
+| the escrow bound | requesting more than the bucket holds |
+| the status guard | editing or reversing a disbursement after the fact |
+
+one honest gap remains, and it is the next slice: **nothing calls
+`settle_disbursement` yet.** a requested disbursement moves money into
+`disbursed_pending` and waits there. `functions/payout-execute` is the shape to
+copy, but it is dead code now: it transfers to a builder's connect account,
+which is exactly the cash route this model rules out. the replacement has to pay
+a vendor, which is the card question below.
+
+a second gap is a product question rather than a schema one: a reimbursement
+still needs a human to look at the receipt. `0020` gates the money on a proof
+existing, not on the proof being good.
 
 ## how money actually reaches a vendor
 
