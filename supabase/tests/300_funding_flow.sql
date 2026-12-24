@@ -127,9 +127,11 @@ begin
   assert public.claim_expired_quotes() = 0, 'and claiming is idempotent';
 
   -- ------------------------------------ 13. guest backers need an email, not a login
+  -- guests now arrive through the contribution gateway, which is the only
+  -- caller able to present a verified actor of null
   perform set_config('request.jwt.claim.sub', '', true);
-  perform set_config('request.jwt.claim.role', 'anon', true);
-  v_c1 := public.start_contribution(v_month, 500, 'key-gggg-0007', 'from a lurker', false, 'Lurker@Example.com');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  v_c1 := public.start_contribution_for(null, v_month, 500, 'key-gggg-0007', 'from a lurker', false, 'Lurker@Example.com');
   assert v_c1.contributor_id is null;
   assert v_c1.contributor_email = 'lurker@example.com', 'guest email is normalised';
   assert v_c1.contributor_scope = 'lurker@example.com', 'and scopes the idempotency key';

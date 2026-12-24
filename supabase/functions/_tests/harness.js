@@ -93,6 +93,21 @@ function makeClient() {
       return chain;
     },
     auth: {
+      // The contribute gateway verifies a caller token through the auth server
+      // rather than decoding it. This mirrors that: a well-formed JWT yields
+      // its sub, anything else is rejected.
+      getUser: async (token) => {
+        if (globalThis.__tokenRejected) return { data: { user: null }, error: { message: 'invalid JWT' } };
+        const parts = String(token || '').split('.');
+        if (parts.length !== 3) return { data: { user: null }, error: { message: 'invalid JWT' } };
+        try {
+          const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+          if (!payload || !payload.sub) return { data: { user: null }, error: { message: 'no sub claim' } };
+          return { data: { user: { id: payload.sub, email: null } }, error: null };
+        } catch {
+          return { data: { user: null }, error: { message: 'bad payload' } };
+        }
+      },
       admin: {
         getUserById: async (id) => {
           const users = globalThis.__users || {};
@@ -102,6 +117,10 @@ function makeClient() {
     },
     async rpc(name, args) {
       rpcCalls.push({ name, args });
+      // A per-function error lets a test fail the write while the guard's own
+      // call still succeeds, which is the only way to reach the refusal paths.
+      const scoped = globalThis.__rpcErrors && globalThis.__rpcErrors[name];
+      if (scoped) return { data: null, error: scoped };
       if (globalThis.__rpcError) return { data: null, error: { message: globalThis.__rpcError } };
       // A queue lets a test drive a loop: claim, claim, then empty.
       const queue = (globalThis.__rpcQueue || {})[name];
@@ -180,6 +199,7 @@ const BASE_ENV = {
   STRIPE_WEBHOOK_SECRET: 'whsec_x',
   SUPABASE_URL: 'https://x.supabase.co',
   SUPABASE_SERVICE_ROLE_KEY: 'service',
+  SUPABASE_ANON_KEY: 'anon',
   CHIPIN_SITE_URL: 'https://chipin.build',
 };
 
@@ -191,7 +211,9 @@ function reset() {
   globalThis.__rpcResults = {};
   globalThis.__rpcQueue = {};
   globalThis.__rpcError = null;
+  globalThis.__rpcErrors = {};
   globalThis.__users = {};
+  globalThis.__tokenRejected = false;
   globalThis.__createThrows = false;
   globalThis.__nextEvent = null;
   globalThis.__nextSession = null;

@@ -81,12 +81,14 @@ supabase/
     20261224200000_chipin_proof.sql        receipts: corroboration vs precondition, fulfilment
     20261224210000_chipin_external.sql     the external route: 529 is a destination, not escrow
     20261224220000_chipin_beneficiary.sql  host vs beneficiary; a plan names who it is for
+    20261224230000_chipin_create_contribution.sql  the actor is a parameter; anon loses the door
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
     outbox-worker/index.ts                 drains deliveries, expires lapsed holds
     payout-execute/index.ts                claims requested payouts, transfers, settles
     connect-onboarding/index.ts            builder -> express account -> onboarding link
+    contribute/index.ts                    the guest door: guard, verify the token, then write
     .env.example
     _tests/                                runs the handlers against stubs, no Deno needed
   tests/
@@ -108,6 +110,7 @@ supabase/
     1500_proof.sql                         who may prove, what counts, fulfilment needs both
     1600_external.sql                      a bucket we do not fund refuses to be funded
     1700_beneficiary.sql                   baby shower vs birthday; build logs need a project
+    1800_entry_points.sql                  anon has no door; the gateway cannot be impersonated
     run.sh
 ```
 
@@ -145,7 +148,8 @@ announced exactly once, and a failed email can be retried without touching money
 |---|---|---|
 | `quote_contribution(item_id, qty_scaled)` | anon, auth | quantity → exact price |
 | `quote_contribution_for_amount(item_id, amount_minor)` | anon, auth | price → quantity, floored, clamped to remaining |
-| `start_contribution(item_id, qty, key, msg, anon, email, cover_fees)` | anon, auth | creates the pending row. price computed here, never supplied. enforces the floor and reserves the units |
+| `start_contribution(item_id, qty, key, msg, anon, email, cover_fees)` | auth only | creates the pending row for a signed-in backer. price computed here, never supplied. enforces the floor and reserves the units |
+| `start_contribution_for(actor, ...)` | service role only | the gateway's entry point. a null `actor` is the guest path |
 | `item_progress(item_id)` | anon, auth | detail-page progress; owners can read their drafts |
 | `checkout_terms()` | anon, auth | minimum contribution and fee-cover parameters, so the ui can warn early |
 | `create_profile(handle, display_name)` | auth | first-run profile |
@@ -464,23 +468,43 @@ three failure modes are deliberate:
 | captcha service unreachable | refuses | an outage must not become a free pass |
 | address limit rpc errors | 503 | a guard that fails open is not a guard |
 
-### what this does not close yet
+### what closed the gap
 
-`start_contribution` is still callable directly from a browser with the anon
-key, so it never passes through an edge function and the address limit cannot
-apply to it. identity limits, the open-quote cap and the capacity reservation
-all still bind there, so this is not wide open, but a caller rotating guest
-emails can create quotes without an address check.
+the bypass was real: `start_contribution` was granted to `anon`, so anyone with
+the publishable key could create pending rows straight against postgrest and
+never touch an edge function, which is the only place an address or a captcha
+can exist. the guard was protecting a door next to an open window.
 
-closing it properly needs contributions to go through a gateway, and that
-collides with identity: a gateway calling the function with the service role
-loses `auth.uid()`, and one calling it with the caller's jwt still needs the
-anon grant, which is the bypass. the way through is to extract the body into
-`chipin.create_contribution(p_actor, ...)`, expose
-`public.start_contribution_for(p_actor, ...)` to the service role only, and
-revoke the anon grant. the gateway then reads `sub` from the jwt the platform
-already verified and passes it explicitly. that is the next slice, not a
-one-liner, which is why it is not in this one.
+`0023` splits the two paths instead of bolting a check onto one:
+
+| caller | path | what binds them |
+|---|---|---|
+| signed in | `start_contribution`, unchanged | the identity limits in `0011` |
+| anonymous | `contribute` -> `start_contribution_for(null, ...)` | the captcha and the address budget |
+
+that split is the argument, not a compromise. a signed-in caller has an identity
+the database can count, so identity limits are the real control and an address
+adds little. a guest's identity is an email the caller chooses and can rotate at
+will, so identity limits bind nothing and the edge is the only place left.
+
+both entry points delegate to one body, `chipin.create_contribution(p_actor, ...)`,
+which takes the actor as a parameter instead of reading `auth.uid()` from an
+ambient jwt. three things follow:
+
+- **the grant is not the only thing standing there.** `start_contribution`
+  refuses a null actor in its body, so if a later migration re-grants execute,
+  an anonymous call still cannot get through. the test asserts on the *message*
+  to tell a permission denial apart from that guard.
+- **the gateway's actor is verified, not decoded.** `stripe-checkout` decodes
+  the `sub` claim and relies on the platform having checked the signature.
+  `contribute` asks the auth server (`auth.getUser`) instead, so it stays safe
+  even if it is ever deployed with jwt verification off.
+- **a bogus actor is a bug, not a guest.** an actor that is not a real profile
+  is refused rather than reaching the foreign key.
+
+one cost worth naming: a signed-in backer still skips the captcha, because they
+never go through the edge. that is deliberate for now. if it changes, the same
+gateway already accepts a token, so the fix is routing, not new machinery.
 
 ## the bucket model
 
@@ -840,10 +864,10 @@ before launch.
 
 money in, end to end, is now real. what is still missing, roughly in order:
 
-1. **the contribution gateway.** address limits and the captcha now run in
-   `stripe-checkout` (`0017`), but `start_contribution` is still reachable
-   directly with the anon key, so neither applies to it. see "what this does not
-   close yet" above for the shape of the fix. this is the biggest launch gap.
+1. **deploying the gateway.** the schema and the function are in place, but
+   nothing is protected until `contribute` is deployed and `CAPTCHA_SECRET` is
+   set. with no secret the guard allows and says `captcha_not_configured`, which
+   is the dev default rather than protection.
 2. **a platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. a chipin margin on top of that is a second split on
    the same transaction, not a schema change.

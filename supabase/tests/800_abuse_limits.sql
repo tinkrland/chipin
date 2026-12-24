@@ -32,16 +32,17 @@ begin
     'a different action gets its own allowance';
 
   -- ================================= 2. open quotes are capped per item
-  perform set_config('request.jwt.claim.role', 'anon', true);
+  -- guest abuse limits still bind, but guests now arrive through the gateway
+  perform set_config('request.jwt.claim.role', 'service_role', true);
   perform set_config('request.jwt.claim.sub', '', true);
 
-  v_c1 := public.start_contribution(v_month, 80, 'key-vvvv-0040', null, false, 'cap@example.com');
-  v_c2 := public.start_contribution(v_month, 80, 'key-wwww-0041', null, false, 'cap@example.com');
+  v_c1 := public.start_contribution_for(null, v_month, 80, 'key-vvvv-0040', null, false, 'cap@example.com');
+  v_c2 := public.start_contribution_for(null, v_month, 80, 'key-wwww-0041', null, false, 'cap@example.com');
   assert v_c1.status = 'pending' and v_c2.status = 'pending';
 
   -- two is the default allowance, so a third hold on the same item is refused
   begin
-    perform public.start_contribution(v_month, 80, 'key-xxxx-0042', null, false, 'cap@example.com');
+    perform public.start_contribution_for(null, v_month, 80, 'key-xxxx-0042', null, false, 'cap@example.com');
     raise exception 'expected an open-quote rejection';
   exception when sqlstate '53400' then
     v_err := sqlerrm;
@@ -49,15 +50,15 @@ begin
   assert v_err like '%too many open checkouts%', format('unexpected error: %s', v_err);
 
   -- a different backer is unaffected: the cap is per identity, not per item
-  v_c := public.start_contribution(v_month, 80, 'key-yyyy-0043', null, false, 'other@example.com');
+  v_c := public.start_contribution_for(null, v_month, 80, 'key-yyyy-0043', null, false, 'other@example.com');
   assert v_c.status = 'pending';
 
   -- finishing one frees a slot
   perform set_config('request.jwt.claim.role', 'service_role', true);
   perform public.record_payment_failure('stripe', 'evt_cap_abandon', v_c1.id, 'abandoned');
 
-  perform set_config('request.jwt.claim.role', 'anon', true);
-  v_c := public.start_contribution(v_month, 80, 'key-zzzz-0044', null, false, 'cap@example.com');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  v_c := public.start_contribution_for(null, v_month, 80, 'key-zzzz-0044', null, false, 'cap@example.com');
   assert v_c.status = 'pending', 'abandoning a checkout must free its slot';
 
   -- ===================================== 3. the hourly allowance is enforced
@@ -66,13 +67,13 @@ begin
      set max_open_quotes_per_item = 50,
          max_quotes_per_hour = 3;
 
-  perform set_config('request.jwt.claim.role', 'anon', true);
-  v_c1 := public.start_contribution(v_month, 80, 'key-rate-0001', null, false, 'rate@example.com');
-  perform public.start_contribution(v_month, 80, 'key-rate-0002', null, false, 'rate@example.com');
-  perform public.start_contribution(v_month, 80, 'key-rate-0003', null, false, 'rate@example.com');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  v_c1 := public.start_contribution_for(null, v_month, 80, 'key-rate-0001', null, false, 'rate@example.com');
+  perform public.start_contribution_for(null, v_month, 80, 'key-rate-0002', null, false, 'rate@example.com');
+  perform public.start_contribution_for(null, v_month, 80, 'key-rate-0003', null, false, 'rate@example.com');
 
   begin
-    perform public.start_contribution(v_month, 80, 'key-rate-0004', null, false, 'rate@example.com');
+    perform public.start_contribution_for(null, v_month, 80, 'key-rate-0004', null, false, 'rate@example.com');
     raise exception 'expected an hourly rate rejection';
   exception when sqlstate '53400' then
     v_err := sqlerrm;
@@ -82,12 +83,12 @@ begin
   -- a retry of a request that already succeeded is not a new attempt: the
   -- idempotency lookup runs before any limit, so the backer who refreshes the
   -- page at the end of the hour is not locked out of their own quote.
-  v_c := public.start_contribution(v_month, 80, 'key-rate-0001', null, false, 'rate@example.com');
+  v_c := public.start_contribution_for(null, v_month, 80, 'key-rate-0001', null, false, 'rate@example.com');
   assert v_c.id = v_c1.id, 'replaying a key must return the original row, not burn allowance';
 
   -- and that retry really did not consume: still at the limit
   begin
-    perform public.start_contribution(v_month, 80, 'key-rate-0005', null, false, 'rate@example.com');
+    perform public.start_contribution_for(null, v_month, 80, 'key-rate-0005', null, false, 'rate@example.com');
     raise exception 'expected the allowance to still be exhausted';
   exception when sqlstate '53400' then
     v_err := sqlerrm;
@@ -95,7 +96,7 @@ begin
   assert v_err like '%too many contribution attempts%', 'a replay must not extend the allowance';
 
   -- a fresh identity is unaffected
-  v_c := public.start_contribution(v_month, 80, 'key-rate-0006', null, false, 'fresh@example.com');
+  v_c := public.start_contribution_for(null, v_month, 80, 'key-rate-0006', null, false, 'fresh@example.com');
   assert v_c.status = 'pending';
 
   -- ============================================= 4. housekeeping has a floor
