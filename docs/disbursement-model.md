@@ -296,6 +296,53 @@ never an update, so a quote can always be explained afterwards.
 what is still missing: nothing calls this at fulfilment. the quote is a plan,
 and a plan is not a purchase, which is the same gap `settle_disbursement` has.
 
+## domains: a set of one
+
+`0027` adds the first bucket whose destination is a fact rather than a choice.
+porkbun, spaceship, namecheap, name.com and godaddy are seeded as payees with
+`payee_kind = 'registrar'`, and a .com renewal is priced at each of them:
+
+| registrar | .com renewal |
+|---|---|
+| spaceship | $9.98 |
+| porkbun | $11.81 |
+| namecheap | $16.98 |
+| name.com | $19.99 |
+| godaddy | $21.99 |
+
+those five are **options at listing time, not a set to shop across at
+fulfilment**. a domain lives at exactly one registrar, and the renewal is
+charged by whoever holds the registration. picking the cheapest of five at
+fulfilment would buy a renewal at a registrar that does not hold the domain,
+which is not a cheaper renewal, it is nothing. so a domain bucket is
+provider-bound with a set of one, and the five are what the builder picks from.
+
+three things follow, and all three are enforced rather than documented:
+
+**a renewal price depends on the tld.** .com at porkbun and .io at porkbun are
+different products, so the resource is tld-scoped: `domain_com`, `domain_dev`,
+`domain_io`. a bucket naming a bare `domain` would have to price every tld the
+same, which is a lie that surfaces as a shortfall on renewal day. a tld with no
+offer row cannot be listed at all, because the `0025` guard already refuses a
+payee with no offer for the resource. the absence of a price row is the
+enforcement, not a missing feature.
+
+**a year does not divide.** `unit_scale` is 1 for a domain bucket, so partial
+funding lands on the bucket but the purchase is whole years. the ledger can hold
+$7 of an $11.81 renewal; the registrar cannot sell 0.6 of a year.
+
+**only a registrar can renew.** the offer guard would usually catch this by
+accident, but a domain bucket now refuses a payee whose kind is not `registrar`,
+so the sentence says what it means.
+
+`public.v_domain_payees` is the list a builder reads: every registrar with a
+price for a tld, cheapest first, each with the url it came from and when it was
+captured.
+
+the .com column is the only one populated, because it is the one tld where all
+five publish a comparable renewal price. .dev, .io and the rest are a price row
+away and deliberately absent rather than guessed.
+
 ## fulfilment: a plan, a lease, a purchase
 
 `0026` closes the gap the last two slices left open. a disbursement could sit in

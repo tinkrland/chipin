@@ -85,6 +85,7 @@ supabase/
     20261224240000_chipin_item_escrow.sql  money lands on the item; payouts retired
     20261224250000_chipin_purchase.sql     payee sets, binding scope, the purchase quote
     20261224260000_chipin_fulfilment.sql   a plan, a lease, and the purchase that ends it
+    20261224270000_chipin_domains.sql      registrars as a payee kind; a renewal is tld-scoped
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -117,6 +118,7 @@ supabase/
     1900_escrow.sql                        money leaves its own item, only where its route allows
     2000_purchase.sql                      a payee must be able to sell it; the set freezes; the quote is arithmetic
     2100_fulfilment.sql                    exclusive claims, price from the offer, unspent money back on the item
+    2200_domains.sql                       a domain is held at one registrar, so the set is one
     run.sh
 ```
 

@@ -28,7 +28,15 @@ run_pg "$HERE/000_auth_stub.sql" 2>/dev/null
 echo "==> migrations"
 for f in "$MIGRATIONS"/*.sql; do
   echo "    $(basename "$f")"
-  run_pg "$f" 2>&1 | grep -vE "NOTICE:" || true
+  # a migration that fails must stop the run. `| grep ... || true` used to
+  # swallow the error, so a broken migration looked like a quiet pass and the
+  # suites below ran against a half-built schema.
+  if ! out=$(run_pg "$f" 2>&1); then
+    printf '%s\n' "$out" | grep -vE "NOTICE:" | sed 's/^/    /'
+    echo "==> migration failed: $(basename "$f")" >&2
+    exit 1
+  fi
+  printf '%s\n' "$out" | grep -vE "NOTICE:" | sed 's/^/    /' || true
 done
 
 echo "==> fixtures"
