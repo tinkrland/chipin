@@ -84,11 +84,12 @@ supabase/
     20261224230000_chipin_create_contribution.sql  the actor is a parameter; anon loses the door
     20261224240000_chipin_item_escrow.sql  money lands on the item; payouts retired
     20261224250000_chipin_purchase.sql     payee sets, binding scope, the purchase quote
+    20261224260000_chipin_fulfilment.sql   a plan, a lease, and the purchase that ends it
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
     outbox-worker/index.ts                 drains deliveries, expires lapsed holds
-    payout-execute/index.ts                dead since 0024: payouts are retired, see below
+    purchase-execute/index.ts              claims a disbursement, buys it, records the purchase
     connect-onboarding/index.ts            builder -> express account -> onboarding link
     contribute/index.ts                    the guest door: guard, verify the token, then write
     .env.example
@@ -115,6 +116,7 @@ supabase/
     1800_entry_points.sql                  anon has no door; the gateway cannot be impersonated
     1900_escrow.sql                        money leaves its own item, only where its route allows
     2000_purchase.sql                      a payee must be able to sell it; the set freezes; the quote is arithmetic
+    2100_fulfilment.sql                    exclusive claims, price from the offer, unspent money back on the item
     run.sh
 ```
 
@@ -909,12 +911,14 @@ money in, end to end, is now real. what is still missing, roughly in order:
 2. **a platform fee on top.** `platform:fees` is live now, holding whatever
    backers choose to cover. a chipin margin on top of that is a second split on
    the same transaction, not a schema change.
-3. **a disbursement worker.** `settle_disbursement` and `fail_disbursement`
-   exist and are tested, but nothing calls them yet, so a requested disbursement
-   waits. `functions/payout-execute` is the shape to copy and is now dead code:
-   it claims payouts, which can no longer be created. the replacement has to
-   actually pay a vendor, which is the merchant-locked card question in
-   `docs/disbursement-model.md`, not a transfer to a builder.
+3. **a vendor adapter.** `functions/purchase-execute` now claims a
+   disbursement, plans it, and records a purchase, but its adapter registry is
+   empty on purpose: buying gpu hours from nebius or credits from openrouter
+   needs a credential and an endpoint this repository does not have, and a
+   placeholder would write a purchase row for a purchase that never happened.
+   until an adapter lands the worker releases the claim and
+   `v_disbursement_queue` says `payee_adapter_missing`. the mechanism to build
+   it against is the merchant-locked card in `docs/disbursement-model.md`.
 4. **refund initiation from the app.** refunds currently only flow stripe →
    chipin. the reverse needs an admin call to the stripe api plus
    `refund_contribution`, and a policy for who can do it.

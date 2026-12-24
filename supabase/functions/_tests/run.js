@@ -9,6 +9,7 @@ const H = require('./harness');
     ['connect-onboarding', require('./connect-onboarding.test.js').run],
     ['outbox-worker', require('./outbox-worker.test.js').run],
     ['contribute', require('./contribute.test.js').run],
+    ['purchase-execute', require('./purchase-execute.test.js').run],
   ];
 
   for (const [name, run] of suites) {

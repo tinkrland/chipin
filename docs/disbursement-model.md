@@ -296,6 +296,60 @@ never an update, so a quote can always be explained afterwards.
 what is still missing: nothing calls this at fulfilment. the quote is a plan,
 and a plan is not a purchase, which is the same gap `settle_disbursement` has.
 
+## fulfilment: a plan, a lease, a purchase
+
+`0026` closes the gap the last two slices left open. a disbursement could sit in
+`requested` forever with money in `disbursed_pending` and nothing to move it.
+
+**the seam.** a vendor destination is a payee in the item's frozen set, not a
+string. `request_disbursement(item, 'vendor', 'gmicloud', ...)` is legal on a
+bucket paid at gmicloud or nebius; `'openrouter'` on that bucket is a `23514`
+naming the set. the guard only speaks when the item has payees, so every
+reimbursement bucket and everything built before `0025` keeps its free-text
+reference.
+
+**the plan.** `chipin.plan_disbursement(id)` answers what this disbursement
+would buy today, at the payee it already named, and it never raises. a worker
+asking "can i buy this" needs a reason it can act on, and a reason is something
+a test can assert. the reasons are `not_found`, `not_open:<status>`,
+`not_a_purchase` for a reimbursement, `payee_not_in_set`, `no_offer`, and
+`below_minimum` when the payee's floor is above the amount.
+
+note what the plan is not: it is not the best payee in the set. `0025`'s quote
+answers that question at listing time. by the time a disbursement exists the
+payee has been named, so the plan is narrow on purpose.
+
+**the lease.** claims are exclusive through `for update skip locked` and a live
+lease, so two workers cannot both buy the same bucket. an expired lease is
+claimable again, which is how a crashed worker's work comes back without a
+separate reaper. attempts are capped at three, because the retry risk here is a
+double purchase rather than a late email.
+
+**the purchase.** `record_purchase` recomputes the price from the offer row
+rather than trusting the caller, refuses a cost above the amount set aside, and
+then does both ledger legs in one transaction: what was spent leaves for
+`platform:clearing`, and what was not goes back to `item:<id>:escrow`. a $30
+request against a $2.60 purchase leaves $27.40 on the bucket instead of
+silently pocketing the change. `chipin.purchases` is append-only with one row
+per disbursement, so a double buy is impossible rather than unlikely.
+
+**the worker.** `functions/purchase-execute` is a loop, and its adapter registry
+is empty. that is the honest state: no credential for a vendor purchase exists
+in this repository, and a placeholder returning a fake reference would write a
+purchase row for something that never happened. so an unconfigured payee
+releases the claim, the money stays on the item, and the queue view says
+`payee_adapter_missing` until an adapter lands.
+
+two things the worker refuses to do. it does not fail a disbursement because a
+plan could not be filled: a missing price row or a minimum above the request is
+our problem, not the owner's, so the request stays open and visible. and it does
+not release after a successful purchase whose recording failed. that one case
+goes to a human, because a retry could buy twice.
+
+reimbursements are out of scope here. a reimbursement pays a person, so there is
+no offer to buy and nothing to plan: it stays on `settle_disbursement`, which
+still works.
+
 ## open question: registries
 
 a registry is not always a project. it can be an event, and it can have two
