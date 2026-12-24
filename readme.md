@@ -18,4 +18,4 @@ when a backer covers two hours of a six-hour gpu run, they are not disappearing 
 
 ## the backend
 
-postgres + supabase. the schema, the integer money math, the ledger and the test suite live in [`supabase/`](supabase/README.md).
+postgres + supabase. the schema, the integer money math, the ledger and the test suite live in [`supabase/`](supabase/readme.md).

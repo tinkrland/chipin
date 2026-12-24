@@ -1,4 +1,4 @@
-# chipin.build — backend foundation
+# chipin.build: backend foundation
 
 The deterministic core of chipin: projects, unit-priced resource blocks,
 partial funding, and a money trail that cannot lie. Postgres / Supabase, no
