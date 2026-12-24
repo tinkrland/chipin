@@ -71,16 +71,40 @@ destination is a promise rather than a gift.
 path that forgets to ask still cannot capture money we would then be unable to
 refund, escrow, disburse or prove.
 
-Two things this costs us, both honest:
+### Who lists it, and who it is for
 
-1. **Progress is not ours to know.** There is no webhook from a 529 plan to us.
-   We can record intent and a link, and that is all. The view says so:
-   `chipin_holds_funds` is false for these buckets, and it must never be
-   presented as money raised.
-2. **We cannot verify the link belongs to the beneficiary.** Only the account
-   owner can generate the code, so we take their word. That is a trust problem
-   the schema cannot solve, and pretending otherwise would be worse than
-   surfacing it.
+A 529 is listed **by the person who owns the plan**. The student lists their own;
+at a baby shower the parent lists it for the child. So the destination is never a
+third party, and the worry I wrote down in the first pass, that we cannot verify
+the link belongs to the beneficiary, was aimed at the wrong thing. The host is
+the account owner. The residual risk is a typo in a code, not diversion.
+
+What that exposed is that a registry has two people in it and the schema had
+one. `0022` adds the second:
+
+| | |
+|---|---|
+| `owner_id` | who runs the registry, the host |
+| `beneficiary_kind` / `beneficiary_name` | who the gift is for |
+
+They coincide for "creator's birthday" and diverge for a baby shower, which is
+the case the brief named. `kind` also lands here, so a registry is a project
+with `kind = 'event'` rather than a second table with a second copy of every
+money invariant.
+
+Two rules come out of it, and only one of them is taste:
+
+- **A non-self beneficiary must be named**, because otherwise the gift is
+  addressed to nobody.
+- **A savings bucket requires a designated beneficiary on its registry.** That
+  one is law, not preference: a 529 plan names a person, so a registry
+  collecting for one has to say who it is for.
+- **Build logs belong to projects.** Letting an event registry accumulate them
+  would quietly turn it back into a project with a different label.
+
+One cost remains honest and unchanged: **progress is not ours to know.** There
+is no webhook from a 529 plan to us, so the view reports `chipin_holds_funds`
+false for these buckets, and they must never be presented as money raised.
 
 ## Proof, by route
 

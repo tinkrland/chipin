@@ -15,8 +15,11 @@ begin
   perform set_config('request.jwt.claim.role', 'service_role', true);
   perform set_config('request.jwt.claim.sub', '', true);
 
-  insert into public.projects (owner_id, slug, title, status, published_at)
-  values (v_builder, 'external-demo', 'External demo', 'live', now())
+  -- a baby shower: the parent hosts, the child is the beneficiary
+  insert into public.projects
+    (owner_id, slug, title, status, published_at, kind, beneficiary_kind, beneficiary_name)
+  values (v_builder, 'external-demo', 'Ada is turning one', 'live', now(),
+          'event', 'child', 'Ada')
   returning id into v_proj;
 
   -- ------------------------------------- a savings bucket needs a destination --
@@ -29,6 +32,33 @@ begin
   exception when sqlstate '23514' then v_err := sqlerrm;
   end;
   assert v_err like '%needs its destination%', format('unexpected error: %s', v_err);
+
+  -- ------------------------------- and a plan has to name who it is for, by law --
+  declare
+    v_bare uuid;
+  begin
+    insert into public.projects (owner_id, slug, title, status, published_at, kind)
+    values (v_builder, 'external-bare', 'Bare registry', 'live', now(), 'personal')
+    returning id into v_bare;
+
+    begin
+      insert into public.resource_items
+        (project_id, position, title, unit_label, unit_scale, unit_price_minor,
+         qty_target_scaled, gift_kind, external_url)
+      values (v_bare, 0, '529 for nobody', 'USD', 100, 100, 5000, 'savings',
+              'https://www.ugift529.com/gift?code=XYZ');
+      raise exception 'expected a savings bucket with no beneficiary to be refused';
+    exception when sqlstate '23514' then v_err := sqlerrm;
+    end;
+    assert v_err like '%needs a designated beneficiary%', format('unexpected error: %s', v_err);
+
+    -- and a non-self beneficiary must be named on the registry itself
+    begin
+      update public.projects set beneficiary_kind = 'child' where id = v_bare;
+      raise exception 'expected an unnamed child beneficiary to be refused';
+    exception when sqlstate '23514' then null;
+    end;
+  end;
 
   -- ------------------------------------------------- and it is not vendor_direct --
   insert into public.resource_items

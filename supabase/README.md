@@ -80,6 +80,7 @@ supabase/
     20261224190000_chipin_purpose.sql      gift kind -> disbursement route, frozen once funded
     20261224200000_chipin_proof.sql        receipts: corroboration vs precondition, fulfilment
     20261224210000_chipin_external.sql     the external route: 529 is a destination, not escrow
+    20261224220000_chipin_beneficiary.sql  host vs beneficiary; a plan names who it is for
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -106,6 +107,7 @@ supabase/
     1400_purpose.sql                       compute can never become cash; purpose freezes
     1500_proof.sql                         who may prove, what counts, fulfilment needs both
     1600_external.sql                      a bucket we do not fund refuses to be funded
+    1700_beneficiary.sql                   baby shower vs birthday; build logs need a project
     run.sh
 ```
 
