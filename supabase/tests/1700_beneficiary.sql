@@ -16,9 +16,9 @@ begin
 
   -- ------------------------------------------ a baby shower: host <> beneficiary
   insert into public.projects
-    (owner_id, slug, title, status, published_at, kind, beneficiary_kind, beneficiary_name)
+    (owner_id, slug, title, status, published_at, kind, beneficiary_kind, beneficiary_name, ends_at)
   values (v_parent, 'ada-shower', 'Ada is turning one', 'live', now(),
-          'event', 'child', 'Ada')
+          'event', 'child', 'Ada', current_date + 30)
   returning id into v_shower;
 
   select kind, beneficiary_kind, beneficiary_name into v_row
@@ -30,8 +30,8 @@ begin
 
   -- ------------------------------------- a creator's birthday: host is the person
   insert into public.projects
-    (owner_id, slug, title, status, published_at, kind)
-  values (v_parent, 'creator-birthday', 'My birthday', 'live', now(), 'personal')
+    (owner_id, slug, title, status, published_at, kind, ends_at)
+  values (v_parent, 'creator-birthday', 'My birthday', 'live', now(), 'personal', current_date + 30)
   returning id into v_self;
 
   select beneficiary_kind, beneficiary_name into v_row

@@ -17,9 +17,9 @@ begin
 
   -- a baby shower: the parent hosts, the child is the beneficiary
   insert into public.projects
-    (owner_id, slug, title, status, published_at, kind, beneficiary_kind, beneficiary_name)
+    (owner_id, slug, title, status, published_at, kind, beneficiary_kind, beneficiary_name, ends_at)
   values (v_builder, 'external-demo', 'Ada is turning one', 'live', now(),
-          'event', 'child', 'Ada')
+          'event', 'child', 'Ada', current_date + 30)
   returning id into v_proj;
 
   -- ------------------------------------- a savings bucket needs a destination --
@@ -37,8 +37,8 @@ begin
   declare
     v_bare uuid;
   begin
-    insert into public.projects (owner_id, slug, title, status, published_at, kind)
-    values (v_builder, 'external-bare', 'Bare registry', 'live', now(), 'personal')
+    insert into public.projects (owner_id, slug, title, status, published_at, kind, ends_at)
+    values (v_builder, 'external-bare', 'Bare registry', 'live', now(), 'personal', current_date + 30)
     returning id into v_bare;
 
     begin

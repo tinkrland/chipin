@@ -153,6 +153,35 @@ three rules keep closing honest. it is idempotent, because a retry must not rewr
 
 the record stays coherent: a bucket cannot claim to be closed without saying when. the check runs one way only, so a bucket that was closed and later fulfilled keeps its `closed_at`, because that is what happened.
 
+## two chipins, separated by time
+
+`0035`. a project chipin and a registry chipin have shared one table since 0022
+and were told apart by a label, which is fine for storage and useless for
+behaviour. a project chipin funds a build for as long as the build takes. a
+registry chipin is an occasion, and taking money after the occasion has passed
+is just taking money.
+
+so the separating fact is time, and it is one column. `projects.ends_at` is
+required for a registry (event, personal) and forbidden for a project, which
+makes the two impossible to confuse rather than merely discouraged. three things
+follow from it: a registry cannot be published after it has ended, it stops
+accepting money on its own when the day passes through
+`close_due_registries()`, and the shelf can say how many days are left.
+
+the worker reuses `close_item` from 0032 rather than reimplementing closing, so
+there is one definition of what closing means: stop funding, release sessionless
+holds, move no money, refund nobody. one bucket whose money is already promised
+to a purchase must not stop the others closing, because that purchase is a fact.
+
+what is deliberately not split: what a bucket may be. an event registry whose
+gifts fund what the maker actually makes is the product, so a compute bucket in
+a registry is not a mistake to forbid. the split is when, not what.
+
+one test note. constructing an already-ended live registry needs
+`session_replication_role = replica`, because the guard exists to stop a person
+setting a past date, not to stop time producing one. the check constraint still
+applies under it, which is what keeps the fixture honest.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
