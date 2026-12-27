@@ -72,7 +72,7 @@ begin
     raise exception 'expected an unfunded bucket to be unfulfillable';
   exception when sqlstate '23514' then v_err := sqlerrm;
   end;
-  assert v_err like '%only a funded bucket%', format('unexpected error: %s', v_err);
+  assert v_err like '%only a funded or closed bucket%', format('unexpected error: %s', v_err);
 
   -- fund bucket A to its target
   v_c := public.start_contribution(v_a, 200, 'key-proof-0001');

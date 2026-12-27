@@ -141,6 +141,18 @@ the first fix tried was to let the last contribution overshoot. that is wrong he
 
 the answer to the open preset question follows. do not raise or lower the floor: at 10 cents a unit the floor is 20 units, and at $1.19 an hour it is 1681 milli-hours, so a fine grained preset is not unpayable, it just cannot be bought one unit at a time. `chipin.min_qty_scaled` computes that number and `v_item_minimums` publishes it, so the shelf offers a unit count that clears the floor rather than one the floor will refuse.
 
+## a bucket has to be able to stop
+
+`0032` closes the last lifecycle hole: the status enum has carried `closed` since the first migration and nothing ever set it, so a bucket was open, funded, or fulfilled, forever. a registry whose date passed kept taking money it could not spend, and the only exit was refunding people one contribution at a time.
+
+closing is about funding, not about spending, and that distinction is the whole design. it stops new money and says the target will not be chased. it does not touch what was already raised, and it refunds nobody, because a bucket that reached 60% of its hours is worth buying 60% of and only the owner can decide that. the refund queue exists for the other decision.
+
+that required one correction: fulfilment demanded `funded`, which made closing a trap, since a bucket stopped at 60% could then never spend the 60% it had. fulfilment now accepts `funded` or `closed`, and still demands a proof. a closed bucket with nothing in it still cannot be fulfilled, because there is nothing to spend.
+
+three rules keep closing honest. it is idempotent, because a retry must not rewrite the reason or emit a second event. it refuses while a purchase is in flight, because that money is already promised and the caller has to fail the disbursement first. and it releases only the holds that are ours, meaning the ones with no checkout session, since a live session belongs to stripe until it expires or the worker cancels it. if one of those captures after the close, the money lands in escrow and appears in the refund queue, which is honest, and assuming it will never capture is not.
+
+the record stays coherent: a bucket cannot claim to be closed without saying when. the check runs one way only, so a bucket that was closed and later fulfilled keeps its `closed_at`, because that is what happened.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
