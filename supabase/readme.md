@@ -91,6 +91,7 @@ supabase/
     20261224300000_chipin_privacy_fees.sql   the registry fee and whois privacy are two columns
     20261224310000_chipin_floor_coherence.sql  the floor is a per-charge cost; no bucket may be stranded
     20261224320000_chipin_item_closure.sql     a bucket has an exit; closing stops funding, not spending
+    20261224330000_chipin_refund_settlement.sql  a refund is a debt until settle_refund pays it
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -129,6 +130,7 @@ supabase/
     2500_privacy_fees.sql                  two flat fees, two reasons; gen.xyz sells privacy
     2600_floor_coherence.sql               no unfundable bucket, no stranded remainder, money printed as money
     2700_item_closure.sql                  closing releases holds, refuses a live purchase, and refunds nobody
+    2800_refund_settlement.sql             recording a refund is not paying one
     run.sh
 ```
 

@@ -213,8 +213,25 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
+        // the refund object is what settles the debt: the money has already left
+        // stripe by the time this event arrives, so the refund is a debt for
+        // exactly as long as it takes to record the reference that paid it
+        const refundRef = charge.refunds?.data?.[0]?.id ?? charge.id;
+
         if (contribution.status === 'refunded') {
-          outcomes.push({ handled: event.type, applied: false, reason: 'already_refunded' });
+          // a retry of the same event. the refund is already recorded, but the
+          // settlement may have failed last time, and this is the only place
+          // that knows the provider reference.
+          const settled = await call('settle_refund', {
+            p_contribution_id: contribution.id,
+            p_ref: refundRef,
+          });
+          outcomes.push({
+            handled: event.type,
+            applied: false,
+            reason: 'already_refunded',
+            settled: Boolean(settled?.refund_settled_at),
+          });
           break;
         }
 
@@ -223,10 +240,21 @@ Deno.serve(async (req: Request) => {
           p_reason: 'stripe_refund',
         });
 
+        let settled = null;
+        if (result?.id) {
+          settled = await call('settle_refund', {
+            p_contribution_id: contribution.id,
+            p_ref: refundRef,
+          });
+        }
+
         outcomes.push({
           handled: event.type,
           applied: Boolean(result?.id),
           reason: result?.status,
+          // a refund recorded but not settled stays visible in
+          // v_refunds_pending, so a failure here is recoverable rather than lost
+          settled: Boolean(settled?.refund_settled_at),
         });
         break;
       }

@@ -469,6 +469,42 @@ fulfilment as `below_minimum`; a domain bucket is the case where the answer is
 knowable at listing time and must be, because there is one payee and no cheaper
 alternative to fall back on.
 
+## a refund is a debt until it is settled
+
+a disbursement has two steps: the money leaves the item into `disbursed_pending`,
+and only then does a worker post it to `platform:clearing` once the vendor has
+actually been paid. refunds never got that shape. `refund_contribution` posted
+straight from item escrow to `platform:clearing`, so the moment a refund was
+recorded the ledger said the money was settled, whether or not anybody had sent
+it back to the backer.
+
+that was a lie in one direction and a blind spot in the other. when stripe issues
+the refund first (`charge.refunded`), the money is already gone from the balance
+and the ledger claimed we still held it. when the app decides to refund somebody,
+nothing recorded that we owed them, so a bucket full of closed refunds looked
+like money the platform had.
+
+so `0033` makes refunds the mirror of disbursements:
+
+| step | legs |
+|---|---|
+| `refund_contribution` | item escrow debit, `platform:refunds_pending` credit |
+| `settle_refund` | `platform:refunds_pending` debit, `platform:clearing` credit |
+
+the end state is identical to before, which is the point. the change is that the
+middle of the journey is visible, that `v_refunds_pending` can answer "what do we
+owe and for how long", and that the settlement carries the provider reference
+(`re_...`) that paid it.
+
+settling is service_role only, because it is the provider that knows the money
+moved, and it is idempotent, because a webhook can fire twice and the second one
+must not move money again. the stripe webhook therefore settles in the same
+transaction that records the refund: by the time `charge.refunded` arrives the
+money has already left, so the debt exists only for as long as it takes to write
+the reference down. if that write fails the row stays in `v_refunds_pending`,
+which is recoverable, and a retry of the same event settles it rather than
+reporting `already_refunded` and moving on.
+
 ## fulfilment: a plan, a lease, a purchase
 
 `0026` closes the gap the last two slices left open. a disbursement could sit in
