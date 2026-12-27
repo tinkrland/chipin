@@ -505,6 +505,56 @@ the reference down. if that write fails the row stays in `v_refunds_pending`,
 which is recoverable, and a retry of the same event settles it rather than
 reporting `already_refunded` and moving on.
 
+## the refund executor, and what localstripe can and cannot prove
+
+`0034` adds the worker that pays the debts `0033` creates. it is deliberately the
+same shape as `claim_disbursements`: an exclusive lease, an attempts cap, and
+expired leases that come back on their own without a reaper.
+
+the lease is not a nicety. a double refund is the most expensive mistake this
+codebase can make, and the provider will not stop one. localstripe refunds the
+same payment intent twice and answers 200 both times, and stripe's own guard is a
+per-charge balance that a retry after a timeout can still slip past. so two
+workers claiming the same debt is the bug that matters, and `claim_refunds` is
+where it is prevented.
+
+one case is deliberately treated as success: `charge_already_refunded`. it means
+the money is already back and only the record is missing, which happens when a
+webhook never arrived. retrying it forever would leave a debt on the books that
+we have already paid, so the executor looks the existing refund up and settles
+with its id. when the lookup finds nothing the debt is released with a reason
+rather than settled with a made-up reference.
+
+### localstripe, as a stand-in
+
+`localstripe` is a stateful fake stripe server, and it is useful for exactly one
+of the two rails this project needs:
+
+| rail | localstripe | why |
+|---|---|---|
+| payments: checkout, refunds | yes | `/v1/payment_intents`, `/v1/refunds` answer, and a refund returns `re_...` |
+| issuing: the merchant-locked card | no | `/v1/issuing/cards` is 404, and issuing is the whole mechanism |
+| connect: builder payouts | no | `/v1/transfers` is 404, and it says so in its own readme |
+
+so it cannot stand in for the vendor adapter. writing that adapter against a
+server that has no issuing api would mean inventing a shape stripe does not have,
+which is the placeholder this repository already refused once. the vendor adapter
+still waits for real test-mode issuing keys.
+
+what it did buy: the wire shape of a refund is now known rather than assumed
+(`payment_intent` plus `amount` in, `re_...` out, and `reason=requested_by_customer`
+is rejected outright, so the reason goes in metadata). the executor is written
+against that shape.
+
+### what the suite does not cover
+
+`for update skip locked` is not observable from one connection: without a second
+transaction holding a lock, skipping and blocking look identical. the suite
+asserts the lease state, which is what a second worker actually sees, and not the
+lock. the concurrency guarantee is the same mechanism `claim_disbursements` uses,
+and it is honest to say it is unproven here rather than to claim a test that
+passes either way.
+
 ## fulfilment: a plan, a lease, a purchase
 
 `0026` closes the gap the last two slices left open. a disbursement could sit in

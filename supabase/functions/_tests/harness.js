@@ -51,6 +51,22 @@ const stripeStub = {
       return { url: 'https://connect.stripe.com/setup/s/onboarding_test' };
     },
   },
+  refunds: {
+    create: async (payload) => {
+      stripeCalls.push({ kind: 'refunds.create', payload });
+      if (globalThis.__refundError) {
+        const err = new Error(globalThis.__refundError.message || 'refund failed');
+        err.code = globalThis.__refundError.code;
+        throw err;
+      }
+      return { id: globalThis.__nextRefundId || 're_test_1', status: 'succeeded' };
+    },
+    list: async (payload) => {
+      stripeCalls.push({ kind: 'refunds.list', payload });
+      if (globalThis.__refundListThrows) throw new Error('list down');
+      return { data: globalThis.__existingRefunds || [] };
+    },
+  },
   checkout: {
     sessions: {
       create: async (payload, opts) => {
@@ -218,6 +234,13 @@ function reset() {
   globalThis.__nextEvent = null;
   globalThis.__nextSession = null;
   globalThis.__existingSession = null;
+  // refund stubs. these leak between blocks otherwise, and a leaked
+  // charge_already_refunded turns a success path into a failure that reads like
+  // a bug in the worker.
+  globalThis.__refundError = null;
+  globalThis.__existingRefunds = null;
+  globalThis.__refundListThrows = false;
+  globalThis.__nextRefundId = null;
 }
 
 /** A JWT-shaped bearer token. The gateway verifies the signature, not us. */
