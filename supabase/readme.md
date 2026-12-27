@@ -94,6 +94,7 @@ supabase/
     20261224330000_chipin_refund_settlement.sql  a refund is a debt until settle_refund pays it
     20261224340000_chipin_refund_executor.sql  claim_refunds, release_refund, and the lease that stops a double refund
     20261224350000_chipin_registry_ends.sql    a registry chipin ends on a day, a project chipin does not
+    20261224360000_chipin_bucket_catalogue.sql bucket shapes exist before any vendor sells them
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -135,6 +136,7 @@ supabase/
     2800_refund_settlement.sql             recording a refund is not paying one
     2900_refund_executor.sql               one worker per debt, and unpayable debts are not claimed
     3000_registry_ends.sql                 the split is in the schema, and the worker ends the right ones
+    3100_bucket_catalogue.sql              created first, populated later, and the shape is authoritative
     run.sh
 ```
 

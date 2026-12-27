@@ -182,6 +182,18 @@ one test note. constructing an already-ended live registry needs
 setting a past date, not to stop time producing one. the check constraint still
 applies under it, which is what keeps the fixture honest.
 
+## the catalogue is created before it is populated
+
+`0036`. the vendor layer had a shape problem: `provider_presets` names a provider and carries a suggested price, so it is a priced thing rather than a bucket, and there was no object meaning "a bucket that exists but that nobody sells yet".
+
+so the catalogue is now a table. `chipin.bucket_templates` holds the shape of a fundable bucket: category, unit label, scale, gift kind, binding. it carries no vendor and no price, and populating it means inserting a `payee_offers` row whose `resource_key` is the template slug. one vocabulary, so the catalogue and the price book cannot drift.
+
+the seed is two rows, not seven, and that is the interesting part. a category bucket is only meaningful where several vendors can deliver the same thing, and `0025` already narrowed that to compute and api credits. a neon month, a registrar renewal and a 529 each belong to one vendor or rail, so they are provider-bound and arrive as templates when an adapter is populated. seeding them now would be pretending they are vendor-neutral.
+
+the template is authoritative rather than decorative: an item that names one has to match it on resource key, label, scale, gift kind and binding, or the catalogue is glue. a bucket with no template is still allowed, because the catalogue is an offer to builders, not a gate.
+
+`v_bucket_catalogue` answers the question the ordering creates: which shapes have no vendor yet. a row with no payees is a bucket created first and not yet populated.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
