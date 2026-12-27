@@ -89,6 +89,7 @@ supabase/
     20261224280000_chipin_tax_allowance.sql  reserve is charge plus allowance; the allowance is never spent
     20261224290000_chipin_registry_fees.sql  the registry fee is in the charge, not the allowance
     20261224300000_chipin_privacy_fees.sql   the registry fee and whois privacy are two columns
+    20261224310000_chipin_floor_coherence.sql  the floor is a per-charge cost; no bucket may be stranded
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -125,6 +126,7 @@ supabase/
     2300_tax_allowance.sql                 a list price is not a budget; reserve is not spend
     2400_registry_fees.sql                 the advertised price is not the charge
     2500_privacy_fees.sql                  two flat fees, two reasons; gen.xyz sells privacy
+    2600_floor_coherence.sql               no unfundable bucket, no stranded remainder, money printed as money
     run.sh
 ```
 

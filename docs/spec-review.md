@@ -127,6 +127,20 @@ the card was charged, which needs a refund to undo.
 
 ---
 
+## the floor is a per-charge cost, so the catalogue has to obey it
+
+`0031` exists because the floor was treated as a comment on a unit's worth when it is really the smallest charge stripe will take without the fixed fee eating it. that is a property of the charge, and three dead ends followed from ignoring it.
+
+a bucket whose whole target was under the floor could be created and then sat there forever. probe: 50 cents at 10 cents a unit refused every contribution, including its own total.
+
+a bucket could be stranded the other way round. fund 9.50 of a 10.00 bucket and the last 50 cents is refused by the floor while anything payable is refused by capacity, so nobody could close it.
+
+the refusal printed minor units as whole ones: `the minimum contribution is 200 USD (this quote is 50 USD)` for $2.00 and $0.50.
+
+the first fix tried was to let the last contribution overshoot. that is wrong here, and the repo already said so: `700_fees_capacity` asserts that no item is funded past its target. so the rule is the other way round. a contribution may not leave a remainder smaller than the floor, and the refusal names the amount that closes the bucket instead. closing exactly leaves nothing behind, so a stranded bucket stays closable, which also recovers the ones already in the table.
+
+the answer to the open preset question follows. do not raise or lower the floor: at 10 cents a unit the floor is 20 units, and at $1.19 an hour it is 1681 milli-hours, so a fine grained preset is not unpayable, it just cannot be bought one unit at a time. `chipin.min_qty_scaled` computes that number and `v_item_minimums` publishes it, so the shelf offers a unit count that clears the floor rather than one the floor will refuse.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
