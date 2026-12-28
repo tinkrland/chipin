@@ -105,14 +105,19 @@ begin
     null;
   end;
 
-  -- ------------------------ 7. funding terms freeze once money has landed
+  -- ------------- 7. a bucket's unit size freezes once money has landed
+  -- 0037 made the price and the target amendable and kept the unit size fixed,
+  -- because the size is what every existing contribution was measured in.
   begin
-    update public.resource_items set unit_price_minor = 1 where id = v_gpu;
-    raise exception 'expected the frozen-terms guard to fire';
+    update public.resource_items
+       set unit_scale = case when unit_scale = 100 then 10 else 100 end
+     where id = v_gpu;
+    raise exception 'expected the unit-size guard to fire';
   exception when sqlstate '23514' then
     v_err := sqlerrm;
   end;
-  assert v_err like '%frozen%', format('unexpected error: %s', v_err);
+  assert v_err like '%unit size cannot change%', format('unexpected error: %s', v_err);
+
 
   -- ------------------------------------------ 8. illegal status jumps refused
   begin

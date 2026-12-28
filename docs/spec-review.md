@@ -194,6 +194,24 @@ the template is authoritative rather than decorative: an item that names one has
 
 `v_bucket_catalogue` answers the question the ordering creates: which shapes have no vendor yet. a row with no payees is a bucket created first and not yet populated.
 
+## a live bucket can be corrected
+
+`0037`. `guard_item_funding_terms` froze the price, the unit size and the target the moment one contribution was paid. that closed the hole of quietly repricing a bucket under people who had already bought into it, and opened a worse one: a builder who mispriced a unit or under-set a target could never correct it, and the only exit was to close the bucket and start again, throwing away the backers the correction was for.
+
+the terms are now amendable on three rules and one record.
+
+the unit's size never moves. `unit_scale` is what every existing contribution was measured against, so changing it silently reinterprets money already taken. that is the one change that is theft rather than bookkeeping, and it is the only field the amendment path will not carry.
+
+the target may move but never below what is already funded, which was already the rule and now applies to amendments too.
+
+the price may move either way, and that reads like a bigger deal than it is. the purchase cost is recomputed from the offer at fulfilment, never from the item's price, so repricing changes the ask to future backers and the money still needed, not what existing money buys. raising a price and raising a target are the same act, and the target was always allowed to rise.
+
+every amendment is recorded and announced, and the record is written by a trigger rather than by the function. a change arriving through the api or psql is logged too, which is the point: an unlogged amendment is what this exists to prevent, and a log the application has to remember to write is not a log. the log is append-only, holds before and after per field, and is readable on live projects because a change to the ask is a backer's business.
+
+`amend_item` is convenience rather than enforcement. it refuses a patch naming a field that cannot move, refuses an empty patch rather than returning the row unchanged and looking like a success, and refuses a fulfilled bucket, whose terms are history.
+
+one test note. the unit-size rule is asserted twice, once through the function and once through a direct update, because the trigger is the layer that actually enforces it and testing only the function would leave the invariant unproven.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
