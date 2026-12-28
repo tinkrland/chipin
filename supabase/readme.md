@@ -97,6 +97,7 @@ supabase/
     20261224360000_chipin_bucket_catalogue.sql bucket shapes exist before any vendor sells them
     20261224370000_chipin_item_amendments.sql   a live bucket can be corrected, and the change is recorded
     20261224380000_chipin_project_amendments.sql the verdict follows the ask, and a deadline can move
+    20261224390000_chipin_price_drift.sql      a vendor can reprice under a bucket, so say by how much
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -141,6 +142,7 @@ supabase/
     3100_bucket_catalogue.sql              created first, populated later, and the shape is authoritative
     3200_item_amendments.sql               what may move after money is in, and what may never move
     3300_project_amendments.sql            raising a funded bucket's target reopens it; an ended registry stays ended
+    3400_price_drift.sql                   a reprice is reported, never enforced, and an amendment clears it
     run.sh
 ```
 
