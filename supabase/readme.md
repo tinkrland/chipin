@@ -96,6 +96,7 @@ supabase/
     20261224350000_chipin_registry_ends.sql    a registry chipin ends on a day, a project chipin does not
     20261224360000_chipin_bucket_catalogue.sql bucket shapes exist before any vendor sells them
     20261224370000_chipin_item_amendments.sql   a live bucket can be corrected, and the change is recorded
+    20261224380000_chipin_project_amendments.sql the verdict follows the ask, and a deadline can move
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -139,6 +140,7 @@ supabase/
     3000_registry_ends.sql                 the split is in the schema, and the worker ends the right ones
     3100_bucket_catalogue.sql              created first, populated later, and the shape is authoritative
     3200_item_amendments.sql               what may move after money is in, and what may never move
+    3300_project_amendments.sql            raising a funded bucket's target reopens it; an ended registry stays ended
     run.sh
 ```
 

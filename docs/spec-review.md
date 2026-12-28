@@ -212,6 +212,16 @@ every amendment is recorded and announced, and the record is written by a trigge
 
 one test note. the unit-size rule is asserted twice, once through the function and once through a direct update, because the trigger is the layer that actually enforces it and testing only the function would leave the invariant unproven.
 
+## the ask can move, and the verdict follows it
+
+`0038`. the owner spotted a bug in `0037` from the product side rather than the code side: "even if your target hit, you can realize with gpu etc. you need more hours to train". raising the target on a bucket that had already reached it left the bucket `funded`, and a funded bucket refuses contributions, so the owner had just raised the ask on something nobody could pay into. the target could move and the verdict did not follow it.
+
+the verdict now follows the arithmetic. when the target moves on a bucket that is open or funded, the status is re-derived from what is actually funded: more hours needed means open again, and putting the target back under the money means funded again. closed and fulfilled are untouched, because those are decisions rather than arithmetic, and a target change must never quietly reopen a bucket somebody closed.
+
+the same pattern then goes one level up, because a registry's deadline lives on the project and was still frozen. `amend_project` moves a title, a tagline, a description or a registry deadline, recorded and announced the same way as a bucket amendment, by trigger rather than by the caller.
+
+one rule is worth stating. a registry whose date has already passed cannot be given a new one. its buckets were closed by the clock, and moving the date forward would not reopen them, so the amendment would look like a revival and be a lie. that is a new registry, and the refusal says so.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
