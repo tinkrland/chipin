@@ -222,6 +222,16 @@ the same pattern then goes one level up, because a registry's deadline lives on 
 
 one rule is worth stating. a registry whose date has already passed cannot be given a new one. its buckets were closed by the clock, and moving the date forward would not reopen them, so the amendment would look like a revival and be a lie. that is a new registry, and the refusal says so.
 
+## a vendor can reprice under a bucket
+
+`0039`. the price book is append-only and the newest offer wins, which is right for prices and wrong for buckets. an item is costed against the offer once, at listing, and nothing afterwards notices when the world moves. the failure is quiet and expensive: `record_purchase` recomputes cost from the current offer and refuses a cost above the disbursement, so a bucket funded at last year's price cannot buy the thing it promised, and the owner sees a full bucket and a purchase that will not record with no number explaining why.
+
+`public.v_item_price_drift` is that number. per listed bucket it reports the cheapest current reserve for one unit, the shortfall per unit, and the one that matters: the funded quantity at today's price less the escrow, which is what the money already raised cannot buy. it also flags an offer captured after the bucket was listed, so a reprice is visible as an event rather than as an inference.
+
+the rule is that this is reported and never enforced. an offer row must be unable to break a bucket that already exists, because refusing a price capture retroactively would make the price book write-only in practice. the repair is an amendment, which is why `0037` had to exist first: the view tells the owner to go and make one, and the amendment history shows backers what changed and why.
+
+one test note. the min over payees is not covered, because the fixture bucket is provider-bound and `0025` allows exactly one payee there, so min and max coincide. a category bucket with two payees is the case that exercises it, and that is the next thing to pin.
+
 ## 5. what i would build next, in order
 
 1. ~~**minimum checkout floor and fee cover**~~ **done.** migration `0010`.
