@@ -18,6 +18,11 @@ declare
   v_row     public.contributions;
   v_escrow  bigint;
   v_err     text;
+  v_c3      public.contributions;
+  v_c4      public.contributions;
+  v_d1      uuid;
+  v_d2      uuid;
+  v_esc     bigint;
 begin
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', v_owner::text, true);
@@ -108,6 +113,64 @@ begin
     v_err := sqlerrm;
   end;
   assert v_err like '%sign in%', v_err;
+
+  -- ------------------- money promised to a vendor is not on the table ------
+  -- a requested disbursement still shows the money in escrow, because it has
+  -- not been spent yet, only promised. that is the state a refund has to
+  -- refuse, and it is invisible unless a purchase is actually in flight.
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_backer::text, true);
+  v_c3 := public.start_contribution(v_item, 1000, 'key-rr-3');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.apply_payment_event('stripe', 'evt_rr_3', v_c3.id, 'pi_rr_3', v_c3.total_charge_minor);
+
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_owner::text, true);
+  select id into v_d1 from public.request_disbursement(v_item, 'vendor', 'gmicloud', 100, 'key-rr-d1');
+
+  perform set_config('request.jwt.claim.sub', v_backer::text, true);
+  begin
+    perform public.request_refund(v_c3.id, 'while in flight');
+    raise exception 'expected an in flight purchase to refuse a refund';
+  exception when sqlstate '23514' then
+    v_err := sqlerrm;
+  end;
+  assert v_err like '%purchase in flight%', v_err;
+
+  -- the promise can be withdrawn, and then the money is the backer's again
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.fail_disbursement(v_d1, 'vendor declined');
+
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_backer::text, true);
+  select * into v_row from public.request_refund(v_c3.id, 'no longer needed');
+  assert v_row.status = 'refunded', 'a withdrawn promise must free the money for a refund';
+
+  -- --------------------- money already spent is not the backer's to ask -----
+  v_c4 := public.start_contribution(v_item, 1000, 'key-rr-4');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.apply_payment_event('stripe', 'evt_rr_4', v_c4.id, 'pi_rr_4', v_c4.total_charge_minor);
+
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_owner::text, true);
+  select id into v_d2 from public.request_disbursement(v_item, 'vendor', 'gmicloud', 100, 'key-rr-d2');
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform public.settle_disbursement(v_d2, 'pi_rr_settled');
+
+  v_esc := chipin.item_escrow_minor(v_item);
+  assert v_esc < v_c4.amount_minor,
+    format('the fixture needs the bucket to hold less than the refund: holds %s, refund is %s',
+           v_esc, v_c4.amount_minor);
+
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_backer::text, true);
+  begin
+    perform public.request_refund(v_c4.id, 'too late');
+    raise exception 'expected a spent bucket to refuse a refund';
+  exception when sqlstate '23514' then
+    v_err := sqlerrm;
+  end;
+  assert v_err like '%already spent the money%', v_err;
 
   perform set_config('request.jwt.claim.role', '', true);
   raise notice 'refund request: all assertions passed';
