@@ -1,91 +1,115 @@
 -- ============================================================================
--- 3600. the shelf is two levels, and nothing falls off it
+-- 3600. the shelf is the eight buckets a builder shops in
 -- ----------------------------------------------------------------------------
--- the flat category enum let a bucket be filed under a heading that was also a
--- kind of thing, so "domain" had to be its own block. it is a renewable now.
+-- 0042 replaced the guessed groups with the owner's list. what is tested here
+-- is that the list is the list, that it is in the order it was given, that a
+-- category cannot fall off it, and that a bucket with nothing under it shows up
+-- instead of vanishing.
 -- ============================================================================
 do $$
 declare
-  v_enum_count   integer;
-  v_mapped_count integer;
-  v_labels       text[];
-  v_shapes       integer;
-  v_populated    integer;
+  v_groups    text[];
+  v_infra     text[];
+  v_data      text[];
+  v_edge      text[];
+  v_mapped    integer;
+  v_enum      integer;
+  v_row       public.v_bucket_taxonomy;
 begin
-  -- ------------------------------- every category has somewhere to live -----
-  select count(*) into v_enum_count
+  -- ---------------------------------------- the eight, in the given order ---
+  select array_agg(slug order by position) into v_groups
+    from chipin.bucket_groups
+   where slug <> 'other';
+
+  if v_groups <> array['burst-ai-compute', 'persistent-nodes', 'data-and-state',
+                      'saas-dev-seats', 'edge-network', 'perms-licensure',
+                      'lab-hardware', 'buffer-fees'] then
+    raise exception 'unexpected buckets: %', v_groups;
+  end if;
+
+  -- the fallback sorts after the eight rather than among them
+  select array_agg(slug order by position) into v_groups
+    from chipin.bucket_groups
+   where slug = 'other';
+  if v_groups <> array['other'] then
+    raise exception 'the fallback must sort last, got %', v_groups;
+  end if;
+
+  -- ------------------------------------- compute and credits share a shelf ---
+  select array_agg(s.label order by s.position) into v_infra
+    from chipin.bucket_subgroups s
+   where s.group_slug = 'burst-ai-compute';
+  if v_infra <> array['compute', 'api credits'] then
+    raise exception 'a training run and a credit pack are the same shelf, got %', v_infra;
+  end if;
+
+  select array_agg(s.label order by s.position) into v_data
+    from chipin.bucket_subgroups s
+   where s.group_slug = 'data-and-state';
+  if v_data <> array['database', 'object storage'] then
+    raise exception 'unexpected data and state subheadings: %', v_data;
+  end if;
+
+  -- ---------------------------------- a domain is not a block of its own ---
+  select array_agg(s.label order by s.position) into v_edge
+    from chipin.bucket_subgroups s
+   where s.group_slug = 'edge-network';
+  if v_edge <> array['domain', 'dns', 'networking'] then
+    raise exception 'unexpected edge and network subheadings: %', v_edge;
+  end if;
+
+  if exists (select 1 from chipin.bucket_groups where slug = 'domain'
+                                                 or slug = 'renewable') then
+    raise exception 'a domain must not be a bucket, it belongs under edge and network';
+  end if;
+
+  -- --------------------------------------- nothing falls off the shelf ---
+  select count(*) into v_mapped from chipin.bucket_subgroups;
+  select count(*) into v_enum
     from pg_enum e
     join pg_type t on t.oid = e.enumtypid
    where t.typname = 'chipin_preset_category';
-
-  select count(*) into v_mapped_count from chipin.bucket_subgroups;
-
-  if v_enum_count <> v_mapped_count then
-    raise exception 'every category needs a subgroup: % values, % mapped',
-      v_enum_count, v_mapped_count;
+  if v_mapped <> v_enum then
+    raise exception 'every category needs a subheading: % values, % mapped', v_enum, v_mapped;
   end if;
 
-  -- ------------------------------- infrastructure, in the order given ------
-  select array_agg(s.label order by s.position) into v_labels
-    from chipin.bucket_subgroups s
-   where s.group_slug = 'infrastructure';
-
-  if v_labels <> array['compute', 'database', 'object storage', 'networking', 'dns'] then
-    raise exception 'unexpected infrastructure subheadings: %', v_labels;
-  end if;
-
-  -- ------------------------------- a domain is a renewable, not a block ----
-  if (select group_slug from chipin.bucket_subgroups where category = 'domain') <> 'renewable' then
-    raise exception 'a domain must sit under renewable';
-  end if;
-
-  if exists (select 1 from chipin.bucket_groups where slug = 'domain') then
-    raise exception 'domain must not be a group of its own';
-  end if;
-
-  -- ------------------------------- the tree reads top down -----------------
-  if (select group_label from public.v_bucket_taxonomy order by group_position limit 1)
-     <> 'infrastructure' then
-    raise exception 'infrastructure must be the first group';
-  end if;
-
-  -- ------------------------------- counts follow the shapes ---------------
-  select shape_count, populated_count into v_shapes, v_populated
+  -- ---------------------------------- a bucket with nothing under it shows ---
+  select * into v_row
     from public.v_bucket_taxonomy
-   where category = 'database';
-
-  if v_shapes <> 0 or v_populated <> 0 then
-    raise exception 'database should start empty, got % shapes and % populated', v_shapes, v_populated;
+   where group_slug = 'buffer-fees';
+  if v_row.group_label is distinct from 'buffer & fees' then
+    raise exception 'buffer and fees must be on the shelf, got %', v_row.group_label;
+  end if;
+  if v_row.category is not null or coalesce(v_row.shape_count, -1) <> 0 then
+    raise exception 'buffer and fees has no subheading yet, got % %', v_row.category, v_row.shape_count;
+  end if;
+  if v_row.unit_hint is distinct from 'reserve block, percent' then
+    raise exception 'the unit framing is the owner wording, got %', v_row.unit_hint;
   end if;
 
+  -- ------------------------------------------ filing and populating ---
   insert into chipin.bucket_templates
-    (slug, category, name, unit_label, unit_scale, gift_kind, binding_scope)
-  values ('postgres_month', 'database', 'a month of postgres', 'month', 1, 'infrastructure', 'provider');
+    (slug, category, name, unit_label, unit_scale, gift_kind, binding_scope, notes)
+  values ('managed_postgres', 'database', 'managed postgres', 'month', 1,
+          'infrastructure', 'provider', 'created before it is populated');
 
-  select shape_count, populated_count into v_shapes, v_populated
-    from public.v_bucket_taxonomy
-   where category = 'database';
-
-  if v_shapes <> 1 then
-    raise exception 'a shape must show under its subgroup, got %', v_shapes;
+  select * into v_row from public.v_bucket_taxonomy where category = 'database';
+  if v_row.shape_count <> 1 then
+    raise exception 'a filed shape must count, got %', v_row.shape_count;
   end if;
-  if v_populated <> 0 then
-    raise exception 'a shape with no vendor must read as unpopulated, got %', v_populated;
+  if v_row.populated_count <> 0 then
+    raise exception 'a shape with no vendor must read as unpopulated, got %', v_row.populated_count;
   end if;
 
   insert into public.payee_offers
-    (payee_slug, resource_key, unit_label, unit_scale, unit_price_minor, fee_bps, fee_min_minor, tax_bps)
-  select p.slug, 'postgres_month', 'month', 1, 1500, 0, 0, 0
-    from public.payees p
-   where p.payee_kind = 'cloud'
-   limit 1;
+    (payee_slug, resource_key, unit_label, unit_scale, unit_price_minor,
+     fee_bps, fee_min_minor, tax_bps, source_url)
+  values ('gmicloud', 'managed_postgres', 'month', 1, 1900, 0, 0, 0,
+          'https://example.com/gmicloud-postgres');
 
-  select populated_count into v_populated
-    from public.v_bucket_taxonomy
-   where category = 'database';
-
-  if v_populated <> 1 then
-    raise exception 'an offer must populate the shape, got %', v_populated;
+  select * into v_row from public.v_bucket_taxonomy where category = 'database';
+  if v_row.populated_count <> 1 then
+    raise exception 'an offer must populate the bucket, got %', v_row.populated_count;
   end if;
 
   raise notice 'bucket taxonomy: all assertions passed';

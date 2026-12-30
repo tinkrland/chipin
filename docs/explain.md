@@ -161,22 +161,26 @@ unit price and one quantity.
 
 an ended registry cannot be revived, and there is no reopen path for a bucket.
 
-## the shelf is two levels
+## the shelf is eight buckets
 
-`0041`. a bucket is filed by what a person scans for, then by what they pick
-inside it. the groups are `infrastructure`, `renewable`, `api` and `saas`.
-`infrastructure` holds `compute`, `database`, `object storage`, `networking` and
-`dns`. a domain is a `renewable` rather than a block of its own, because nobody
-browses for a domain, they browse for something to renew.
+`0042`. a bucket is the shelf a person scans, and the owner's list replaced the
+guessed one. `burst / ai compute` holds fine-tuning, eval jobs, batch inference
+and credit packs, because a training run and a credit pack are the same purchase
+seen from two ends. `persistent nodes (vps)`, `data & state`, `saas & dev seats`,
+`edge & network`, `perms & licensure`, `lab / hardware` and `buffer & fees`
+complete it. a domain is no longer a block of its own: it sits under `edge &
+network` with dns and egress.
 
-the category enum stayed as the subgroup key instead of being replaced. gift
-kinds, bucket templates and the money rules already speak in those values, and
-renaming a vocabulary to fix a layout is how invariants get lost. what changed is
-that a category can no longer exist without a heading: the foreign key on
-`bucket_templates` means a template cannot be filed under a group that is not
-there, and a test asserts that every enum value has exactly one subgroup, so
-adding a category without a home fails the suite rather than the shelf.
+each bucket carries the two things written down with it: what belongs in it, and
+how a unit is usually framed. both are text, because they are the owner's words
+about a shelf rather than a rule the database can enforce. a subheading is still
+the category enum, so gift kinds, templates and the money rules keep speaking
+the same vocabulary they already spoke.
 
-`v_bucket_taxonomy` is that tree in order, with `shape_count` and
-`populated_count` per subgroup. it is the created-then-populated idea one level
-up: a heading can exist with nothing under it, and the count says so.
+two consequences worth knowing. a category cannot fall off the shelf: a template
+points at a category through a foreign key, and the suite asserts every enum
+value has exactly one subheading, so adding a category without a home fails the
+build. and `buffer & fees` has no subheading on purpose, because it is a reserve
+rather than a purchase and needs a route decision before it needs a category.
+`v_bucket_taxonomy` left joins, so that empty bucket is on the shelf saying it is
+empty rather than missing from it.

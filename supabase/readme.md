@@ -100,6 +100,7 @@ supabase/
     20261224390000_chipin_price_drift.sql      a vendor can reprice under a bucket, so say by how much
     20261224400000_chipin_refund_request.sql   two doors into one refund, and a backer can ask
     20261224410000_chipin_bucket_groups.sql     a bucket is a group and a subheading, not a flat label
+    20261224420000_chipin_eight_buckets.sql     the eight shelves a builder shops in, with their unit framing
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
