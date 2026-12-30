@@ -99,6 +99,7 @@ supabase/
     20261224380000_chipin_project_amendments.sql the verdict follows the ask, and a deadline can move
     20261224390000_chipin_price_drift.sql      a vendor can reprice under a bucket, so say by how much
     20261224400000_chipin_refund_request.sql   two doors into one refund, and a backer can ask
+    20261224410000_chipin_bucket_groups.sql     a bucket is a group and a subheading, not a flat label
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -145,6 +146,7 @@ supabase/
     3300_project_amendments.sql            raising a funded bucket's target reopens it; an ended registry stays ended
     3400_price_drift.sql                   a reprice is reported, never enforced, and an amendment clears it
     3500_refund_request.sql                who may ask, and that the money is still there
+    3600_bucket_taxonomy.sql                every category has a heading, and a domain is a renewable
     run.sh
 ```
 

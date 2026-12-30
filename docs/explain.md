@@ -160,3 +160,23 @@ or the same resource at a regional premium, is not expressible: a bucket is one
 unit price and one quantity.
 
 an ended registry cannot be revived, and there is no reopen path for a bucket.
+
+## the shelf is two levels
+
+`0041`. a bucket is filed by what a person scans for, then by what they pick
+inside it. the groups are `infrastructure`, `renewable`, `api` and `saas`.
+`infrastructure` holds `compute`, `database`, `object storage`, `networking` and
+`dns`. a domain is a `renewable` rather than a block of its own, because nobody
+browses for a domain, they browse for something to renew.
+
+the category enum stayed as the subgroup key instead of being replaced. gift
+kinds, bucket templates and the money rules already speak in those values, and
+renaming a vocabulary to fix a layout is how invariants get lost. what changed is
+that a category can no longer exist without a heading: the foreign key on
+`bucket_templates` means a template cannot be filed under a group that is not
+there, and a test asserts that every enum value has exactly one subgroup, so
+adding a category without a home fails the suite rather than the shelf.
+
+`v_bucket_taxonomy` is that tree in order, with `shape_count` and
+`populated_count` per subgroup. it is the created-then-populated idea one level
+up: a heading can exist with nothing under it, and the count says so.
