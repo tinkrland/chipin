@@ -98,6 +98,7 @@ supabase/
     20261224370000_chipin_item_amendments.sql   a live bucket can be corrected, and the change is recorded
     20261224380000_chipin_project_amendments.sql the verdict follows the ask, and a deadline can move
     20261224390000_chipin_price_drift.sql      a vendor can reprice under a bucket, so say by how much
+    20261224400000_chipin_refund_request.sql   two doors into one refund, and a backer can ask
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -143,6 +144,7 @@ supabase/
     3200_item_amendments.sql               what may move after money is in, and what may never move
     3300_project_amendments.sql            raising a funded bucket's target reopens it; an ended registry stays ended
     3400_price_drift.sql                   a reprice is reported, never enforced, and an amendment clears it
+    3500_refund_request.sql                who may ask, and that the money is still there
     run.sh
 ```
 
