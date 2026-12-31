@@ -74,8 +74,13 @@ type PurchaseRequest = {
  * from OpenRouter needs a credential and an endpoint that does not exist in this
  * repository yet, and a placeholder that returns a fake reference would write a
  * purchase row for a purchase that never happened. An empty registry fails
- * closed: the claim is released, the money stays on the item, and
- * v_disbursement_queue says payee_adapter_missing until an adapter lands.
+ * closed: the claim is released, the money stays on the item, and the release
+ * reason says payee_adapter_missing.
+ *
+ * That reason only fires for a payee that names an adapter the registry does
+ * not implement. A payee that names no adapter is not claimed at all (0045),
+ * because claiming it would spend an attempt on a request nobody can buy.
+ * v_disbursement_queue shows adapter_ready beside the plan for the same reason.
  */
 const ADAPTERS: Record<string, (req: PurchaseRequest) => Promise<PurchaseResult>> = {};
 

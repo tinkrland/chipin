@@ -171,6 +171,12 @@ begin
     raise exception 'expected an unknown disbursement to plan as not_found, got %', v_plan.reason;
   end if;
 
+  -- the lease only claims payees a worker can actually buy from (0045), so the
+  -- fixture names an adapter for the three it claims. 3900 tests the refusal.
+  update public.payees set adapter_slug = 'gmicloud-issuing'   where slug = 'gmicloud';
+  update public.payees set adapter_slug = 'nebius-issuing'     where slug = 'nebius';
+  update public.payees set adapter_slug = 'openrouter-issuing' where slug = 'openrouter';
+
   -- ----------------------------------------------------------------- the lease ---
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   begin
@@ -355,6 +361,10 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+
+  -- back to no adapters, so the later suites start where this one did
+  update public.payees set adapter_slug = null
+   where slug in ('gmicloud', 'nebius', 'openrouter');
 
   raise notice '2100 fulfilment: all assertions passed';
 end $$;

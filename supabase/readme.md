@@ -103,6 +103,7 @@ supabase/
     20261224420000_chipin_eight_buckets.sql     the eight shelves a builder shops in, with their unit framing
     20261224430000_chipin_payee_adapters.sql    a payee names the adapter that buys for it, or says nobody has
     20261224440000_chipin_queue_adapter_state.sql the queue says readiness beside the money plan
+    20261224450000_chipin_claim_needs_adapter.sql a payee nobody can buy from is not claimed
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -152,6 +153,7 @@ supabase/
     3600_bucket_taxonomy.sql                every category has a heading, and a domain is a renewable
     3700_payee_adapters.sql                 a vendor we cannot pay is a worklist item, not a silence
     3800_queue_adapter_state.sql             plan_ok and adapter_ready are different questions
+    3900_claim_needs_adapter.sql             the claim reads the adapter, so a gap costs no attempt
     run.sh
 ```
 
