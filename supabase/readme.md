@@ -102,6 +102,7 @@ supabase/
     20261224410000_chipin_bucket_groups.sql     a bucket is a group and a subheading, not a flat label
     20261224420000_chipin_eight_buckets.sql     the eight shelves a builder shops in, with their unit framing
     20261224430000_chipin_payee_adapters.sql    a payee names the adapter that buys for it, or says nobody has
+    20261224440000_chipin_queue_adapter_state.sql the queue says readiness beside the money plan
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -150,6 +151,7 @@ supabase/
     3500_refund_request.sql                who may ask, and that the money is still there
     3600_bucket_taxonomy.sql                every category has a heading, and a domain is a renewable
     3700_payee_adapters.sql                 a vendor we cannot pay is a worklist item, not a silence
+    3800_queue_adapter_state.sql             plan_ok and adapter_ready are different questions
     run.sh
 ```
 
