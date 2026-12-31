@@ -102,7 +102,7 @@ exports.run = async () => {
   globalThis.__rpcQueue = {
     claim_disbursements: [[disbursement()], []],
   };
-  globalThis.__rpcResults = { plan_disbursement: [plan()] };
+  globalThis.__rpcResults = { plan_disbursement: [plan()], disbursement_adapter: 'gmicloud-issuing' };
 
   const noAdapter = await post();
   const noAdapterBody = await noAdapter.json();
@@ -110,7 +110,7 @@ exports.run = async () => {
     calls('release_disbursement').length === 1,
     calls('release_disbursement').length);
   H.check('the release names the missing adapter',
-    String(calls('release_disbursement')[0]?.args?.p_reason || '').startsWith('payee_adapter_missing'),
+    String(calls('release_disbursement')[0]?.args?.p_reason || '').startsWith('adapter_missing:gmicloud-issuing'),
     calls('release_disbursement')[0]?.args);
   H.check('no purchase is recorded without an adapter',
     calls('record_purchase').length === 0,
@@ -134,7 +134,7 @@ exports.run = async () => {
   H.reset();
   globalThis.__env.WORKER_SECRET = 'shh';
   globalThis.__rpcQueue = { claim_disbursements: [[disbursement()], []] };
-  globalThis.__rpcResults = { plan_disbursement: [plan()] };
+  globalThis.__rpcResults = { plan_disbursement: [plan()], disbursement_adapter: 'gmicloud-issuing' };
 
   await post();
   const claimArgs = calls('claim_disbursements')[0]?.args;

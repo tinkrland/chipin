@@ -107,6 +107,7 @@ supabase/
     20261224460000_chipin_adapter_categories.sql    an adapter declares the categories it can buy
     20261224470000_chipin_item_category.sql       an item records what kind of thing it is
     20261224480000_chipin_claim_needs_category.sql a claim needs the adapter to declare the item's category
+    20261224490000_chipin_disbursement_adapter.sql the worker asks who can buy for this payee
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call

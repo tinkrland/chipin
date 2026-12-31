@@ -83,6 +83,7 @@ type PurchaseRequest = {
  * v_disbursement_queue shows adapter_ready beside the plan for the same reason.
  */
 const ADAPTERS: Record<string, (req: PurchaseRequest) => Promise<PurchaseResult>> = {};
+// keyed by the adapter a payee declared in payees.adapter_slug, not by payee.
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -154,9 +155,13 @@ Deno.serve(async (req) => {
       }
 
       const payee = plan.payee_slug as string;
-      const adapter = ADAPTERS[payee];
+      const { data: adapterSlug } = await supabase.rpc('disbursement_adapter', {
+        p_disbursement: disbursement.id,
+      });
+      const adapter = typeof adapterSlug === 'string' ? ADAPTERS[adapterSlug] : undefined;
       if (!adapter) {
-        await release(supabase, disbursement.id, `payee_adapter_missing:${payee}`);
+        const named = typeof adapterSlug === 'string' ? adapterSlug : payee;
+        await release(supabase, disbursement.id, `adapter_missing:${named}`);
         result.released += 1;
         continue;
       }
