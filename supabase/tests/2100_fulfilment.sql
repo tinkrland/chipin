@@ -176,6 +176,11 @@ begin
   update public.payees set adapter_slug = 'gmicloud-issuing'   where slug = 'gmicloud';
   update public.payees set adapter_slug = 'nebius-issuing'     where slug = 'nebius';
   update public.payees set adapter_slug = 'openrouter-issuing' where slug = 'openrouter';
+  update public.resource_items set category = 'compute' where id = v_gpu;
+  update public.resource_items set category = 'api' where id = v_infer;
+  insert into public.payee_adapter_categories (payee_slug, category) values
+    ('gmicloud', 'compute'), ('nebius', 'compute'), ('openrouter', 'api')
+  on conflict do nothing;
 
   -- ----------------------------------------------------------------- the lease ---
   perform set_config('request.jwt.claim.role', 'authenticated', true);

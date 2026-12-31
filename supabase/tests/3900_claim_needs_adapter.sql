@@ -31,6 +31,7 @@ begin
   values (v_proj, 1032, 'claim needs an adapter', 'hour', 1000, v_res, 10000, 'compute', 'h100')
   returning id into v_item;
 
+  update public.resource_items set category = 'compute' where id = v_item;
   perform public.set_item_payees(v_item, array['nebius']);
 
   perform set_config('request.jwt.claim.sub', v_backer::text, true);
@@ -64,6 +65,8 @@ begin
 
   -- naming an adapter is what makes it claimable
   update public.payees set adapter_slug = 'nebius-issuing' where slug = 'nebius';
+  insert into public.payee_adapter_categories (payee_slug, category) values ('nebius', 'compute')
+  on conflict do nothing;
   perform 1 from public.claim_disbursements('worker-x', 10);
 
   select * into v_row from chipin.disbursements where id = v_d;

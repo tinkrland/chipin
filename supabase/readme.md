@@ -106,6 +106,7 @@ supabase/
     20261224450000_chipin_claim_needs_adapter.sql a payee nobody can buy from is not claimed
     20261224460000_chipin_adapter_categories.sql    an adapter declares the categories it can buy
     20261224470000_chipin_item_category.sql       an item records what kind of thing it is
+    20261224480000_chipin_claim_needs_category.sql a claim needs the adapter to declare the item's category
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -156,6 +157,7 @@ supabase/
     3700_payee_adapters.sql                 a vendor we cannot pay is a worklist item, not a silence
     3800_queue_adapter_state.sql             plan_ok and adapter_ready are different questions
     4000_item_category.sql                  a bucket that cannot say what it is is on the worklist
+    4200_claim_needs_category.sql            the wrong declaration does not make a claim
     3900_claim_needs_adapter.sql             the claim reads the adapter, so a gap costs no attempt
     4000_adapter_categories.sql             a declaration needs an adapter and dies with it
     run.sh
