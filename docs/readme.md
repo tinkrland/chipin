@@ -17,3 +17,9 @@ link to rather than a rail we forward along, and why proof is different by route
 `spec-review.md` is a review of an outside build spec against what is built, and
 then the notes from each slice since. it is the closest thing to a changelog with
 reasons, so read the newest sections last.
+
+`slices.md` is the note for each shipped slice, one heading per slice, carrying
+the reason the rule exists.
+
+`status.md` is the handover: what the database enforces, what it only reports,
+and what is still missing.
