@@ -150,3 +150,96 @@ begin
 end $$;
 
 rollback;
+
+-- ============================================================================
+-- the cheapest payee is the one that decides, and that needs two of them
+-- ----------------------------------------------------------------------------
+-- a provider bound bucket has exactly one payee by rule, so min and max agree
+-- and the view could have used either. a category bucket is money denominated
+-- and may name several, which is the only shape where the question is real.
+-- ============================================================================
+do $$
+declare
+  v_owner uuid := tests.id('builder');
+  v_proj  uuid := tests.id('project');
+  v_item  uuid;
+  v_row   public.v_item_price_drift;
+begin
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+
+  -- two vendors selling the same thing at different prices
+  insert into public.payee_offers
+    (payee_slug, resource_key, unit_label, unit_scale, unit_price_minor,
+     fee_bps, fee_min_minor, tax_bps, source_url)
+  values
+    ('gmicloud', 'compute', 'USD of compute', 100, 100, 0, 0, 0, 'https://example.com/gmi-compute'),
+    ('nebius',   'compute', 'USD of compute', 100, 150, 0, 0, 0, 'https://example.com/nebius-compute');
+
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  perform set_config('request.jwt.claim.sub', v_owner::text, true);
+
+  insert into public.resource_items
+    (project_id, position, title, description, unit_label, unit_scale,
+     unit_price_minor, qty_target_scaled, gift_kind, binding_scope,
+     resource_key, template_slug)
+  values (v_proj, 1021, 'twenty dollars of compute', 'two vendors, one shape',
+          'USD of compute', 100, 100, 2000, 'compute', 'category',
+          'compute', 'compute')
+  returning id into v_item;
+
+  perform public.set_item_payees(v_item, array['gmicloud', 'nebius']);
+
+  select * into v_row from public.v_item_price_drift where item_id = v_item;
+  if v_row.item_id is null then
+    raise exception 'a category bucket with two payees must be on the drift shelf';
+  end if;
+
+  -- the bucket is priced at the cheaper vendor, so it is not underpriced
+  if v_row.cheapest_reserve_minor <> 100 then
+    raise exception 'the cheapest payee must set the reserve, got %', v_row.cheapest_reserve_minor;
+  end if;
+  if v_row.is_underpriced then
+    raise exception 'a bucket priced at the cheapest payee is not underpriced';
+  end if;
+
+  -- the dearer vendor reprices again. the cheapest is still nebius at 150, so
+  -- the shortfall is 50 and not the 100 that the new gmi price would suggest.
+  -- this is the assertion that min and max disagree on.
+  insert into public.payee_offers
+    (payee_slug, resource_key, unit_label, unit_scale, unit_price_minor,
+     fee_bps, fee_min_minor, tax_bps, source_url, captured_at)
+  values ('gmicloud', 'compute', 'USD of compute', 100, 200, 0, 0, 0,
+          'https://example.com/gmi-compute-reprice', now() + interval '1 second');
+
+  select * into v_row from public.v_item_price_drift where item_id = v_item;
+  if v_row.cheapest_reserve_minor <> 150 then
+    raise exception 'a reprice at the dearer vendor must not move the cheapest, got %',
+      v_row.cheapest_reserve_minor;
+  end if;
+  if v_row.shortfall_per_unit_minor <> 50 then
+    raise exception 'the shortfall is measured against the cheapest payee, got %',
+      v_row.shortfall_per_unit_minor;
+  end if;
+  if not v_row.is_underpriced then
+    raise exception 'a bucket priced under the cheapest payee must read as underpriced';
+  end if;
+
+  -- and the cheaper vendor repricing is what actually moves it
+  insert into public.payee_offers
+    (payee_slug, resource_key, unit_label, unit_scale, unit_price_minor,
+     fee_bps, fee_min_minor, tax_bps, source_url, captured_at)
+  values ('nebius', 'compute', 'USD of compute', 100, 130, 0, 0, 0,
+          'https://example.com/nebius-compute-reprice', now() + interval '2 seconds');
+
+  select * into v_row from public.v_item_price_drift where item_id = v_item;
+  if v_row.cheapest_reserve_minor <> 130 then
+    raise exception 'the cheapest payee moving must move the reserve, got %',
+      v_row.cheapest_reserve_minor;
+  end if;
+  if v_row.shortfall_per_unit_minor <> 30 then
+    raise exception 'the shortfall must follow the cheapest payee, got %',
+      v_row.shortfall_per_unit_minor;
+  end if;
+
+  raise notice 'price drift across payees: all assertions passed';
+end $$;
