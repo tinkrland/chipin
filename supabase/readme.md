@@ -101,6 +101,7 @@ supabase/
     20261224400000_chipin_refund_request.sql   two doors into one refund, and a backer can ask
     20261224410000_chipin_bucket_groups.sql     a bucket is a group and a subheading, not a flat label
     20261224420000_chipin_eight_buckets.sql     the eight shelves a builder shops in, with their unit framing
+    20261224430000_chipin_payee_adapters.sql    a payee names the adapter that buys for it, or says nobody has
   functions/
     stripe-checkout/index.ts               contribution -> Stripe Checkout Session
     stripe-webhook/index.ts                verified Stripe events -> one database call
@@ -148,6 +149,7 @@ supabase/
     3400_price_drift.sql                   a reprice is reported, never enforced, and an amendment clears it
     3500_refund_request.sql                who may ask, and that the money is still there
     3600_bucket_taxonomy.sql                every category has a heading, and a domain is a renewable
+    3700_payee_adapters.sql                 a vendor we cannot pay is a worklist item, not a silence
     run.sh
 ```
 
